@@ -4,10 +4,7 @@ import com.orbia.ai.BuildConfig
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
-import retrofit2.http.Body
-import retrofit2.http.Header
-import retrofit2.http.POST
-import retrofit2.http.PUT
+import retrofit2.http.*
 
 data class HistoryItem(val role: String, val text: String)
 data class ChatRequest(val message: String, val history: List<HistoryItem>, val provider: String = "gemini")
@@ -20,9 +17,24 @@ data class AuthResponse(
     val expires_in: Long? = null,
     val user: AuthUser? = null
 )
-data class AuthUser(val email: String? = null)
+data class AuthUser(val id: String? = null, val email: String? = null)
 data class RefreshRequest(val refresh_token: String)
 data class PasswordUpdate(val password: String)
+data class ConversationDto(
+    val id: String? = null,
+    val user_id: String,
+    val title: String,
+    val created_at: String? = null,
+    val updated_at: String? = null
+)
+data class MessageDto(
+    val id: String? = null,
+    val conversation_id: String,
+    val user_id: String,
+    val role: String,
+    val content: String,
+    val created_at: String? = null
+)
 
 interface OrbiaApi {
     @POST("auth/v1/signup") suspend fun signUp(@Body body: AuthCredentials): AuthResponse
@@ -31,18 +43,63 @@ interface OrbiaApi {
     @POST("auth/v1/verify") suspend fun verify(@Body body: VerifyRequest): AuthResponse
     @POST("auth/v1/recover") suspend fun recover(@Body body: Map<String, String>)
     @PUT("auth/v1/user") suspend fun updatePassword(@Header("Authorization") bearer: String, @Body body: PasswordUpdate): AuthUser
-    @POST("functions/v1/orbia-chat") suspend fun sendMessage(@Header("Authorization") bearer: String, @Body request: ChatRequest): ChatResponse
+    @POST("auth/v1/logout") suspend fun signOut(@Header("Authorization") bearer: String)
+
+    @POST("rest/v1/conversations")
+    suspend fun createConversation(
+        @Header("Authorization") bearer: String,
+        @Header("Prefer") prefer: String = "return=representation",
+        @Body body: ConversationDto
+    ): List<ConversationDto>
+
+    @GET("rest/v1/conversations")
+    suspend fun getConversations(
+        @Header("Authorization") bearer: String,
+        @Query("select") select: String = "id,user_id,title,created_at,updated_at",
+        @Query("order") order: String = "updated_at.desc",
+        @Query("limit") limit: Int = 50
+    ): List<ConversationDto>
+
+    @PATCH("rest/v1/conversations")
+    suspend fun updateConversation(
+        @Header("Authorization") bearer: String,
+        @Query("id") idFilter: String,
+        @Header("Prefer") prefer: String = "return=minimal",
+        @Body body: Map<String, String>
+    )
+
+    @POST("rest/v1/messages")
+    suspend fun insertMessages(
+        @Header("Authorization") bearer: String,
+        @Header("Prefer") prefer: String = "return=minimal",
+        @Body body: List<MessageDto>
+    )
+
+    @GET("rest/v1/messages")
+    suspend fun getMessages(
+        @Header("Authorization") bearer: String,
+        @Query("select") select: String = "id,conversation_id,user_id,role,content,created_at",
+        @Query("conversation_id") conversationFilter: String,
+        @Query("order") order: String = "created_at.asc"
+    ): List<MessageDto>
+
+    @DELETE("rest/v1/conversations")
+    suspend fun deleteConversation(
+        @Header("Authorization") bearer: String,
+        @Query("id") idFilter: String,
+        @Header("Prefer") prefer: String = "return=minimal"
+    )
+
+    @POST("functions/v1/orbia-chat")
+    suspend fun sendMessage(@Header("Authorization") bearer: String, @Body request: ChatRequest): ChatResponse
 }
 
 object OrbiaApiClient {
     val service: OrbiaApi by lazy {
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            chain.proceed(chain.request().newBuilder()
-                .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
-                .header("Content-Type", "application/json").build())
-        }.build()
+        val client = OkHttpClient.Builder().build()
         Retrofit.Builder().baseUrl(BuildConfig.ORBIA_API_BASE_URL.trimEnd('/') + "/")
-            .client(client).addConverterFactory(GsonConverterFactory.create()).build()
-            .create(OrbiaApi::class.java)
+            .client(client)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build().create(OrbiaApi::class.java)
     }
 }
