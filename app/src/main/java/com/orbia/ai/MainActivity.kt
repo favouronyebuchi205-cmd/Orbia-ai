@@ -33,7 +33,7 @@ private val Red = Color(0xFFD71928)
 private val Ink = Color(0xFF171717)
 private val Muted = Color(0xFF858585)
 private data class ChatLine(val user: Boolean, val text: String)
-private data class SavedChat(val title: String, val lines: List<ChatLine>)
+private data class SavedChat(val title: String, val lines: List<ChatLine>, val id: String? = null)
 private fun loadRecentChats(store: SharedPreferences): List<SavedChat> = try {
     val json = store.getString("recent_chats", "[]") ?: "[]"
     val type = object : TypeToken<List<SavedChat>>() {}.type
@@ -80,6 +80,22 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(Unit) {
+        val refresh = store.getString("refresh", null)
+        val expiry = store.getLong("expires_at", 0L)
+        if (!token.isNullOrBlank() && !refresh.isNullOrBlank() && expiry <= System.currentTimeMillis() + 300000L) {
+            try {
+                val renewed = OrbiaApiClient.service.refresh(RefreshRequest(refresh))
+                token = renewed.access_token ?: token
+                saveSession(renewed.copy(refresh_token = renewed.refresh_token ?: refresh))
+            } catch (_: Exception) {
+                token = null
+                clearSession()
+                message = "Your session expired. Please sign in again."
+            }
+        }
+    }
+
     if (token.isNullOrBlank()) {
         Column(
             Modifier.fillMaxSize().background(Color(0xFFF8F8F8)).padding(24.dp),
@@ -96,7 +112,13 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
                 OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email address") }, singleLine = true)
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-            } else OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Verification code") }, singleLine = true)
+            } else {
+                OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Verification code") }, singleLine = true)
+                if (recovery) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(newPassword, { newPassword = it }, Modifier.fillMaxWidth(), label = { Text("New password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                }
+            }
             if (message.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(message, color = Red, fontSize = 12.sp) }
             Spacer(Modifier.height(16.dp))
             Button(
@@ -133,11 +155,11 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
                     } finally { busy = false }
                 } },
                 Modifier.fillMaxWidth().height(50.dp),
-                enabled = !busy && (if (verify) code.isNotBlank() else email.contains("@") && password.length >= 6),
+                enabled = !busy && (if (verify) code.isNotBlank() && (!recovery || newPassword.length >= 6) else email.contains("@") && password.length >= 6),
                 colors = ButtonDefaults.buttonColors(containerColor = Red)
             ) {
                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White)
-                else Text(if (verify) "Verify email" else if (mode == "signup") "Create account" else "Sign in")
+                else Text(if (verify) if (recovery) "Verify & update password" else "Verify email" else if (mode == "signup") "Create account" else "Sign in")
             }
             if (!verify) {
                 TextButton(onClick = { mode = if (mode == "signup") "signin" else "signup"; message = "" }) {
@@ -181,9 +203,12 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var provider by remember { mutableStateOf(store.getString("ai_provider", "gemini") ?: "gemini") }
+    var cloudConversationId by remember { mutableStateOf<String?>(null) }
+    val userId = store.getString("user_id", null)
 
     fun closeDrawer() { scope.launch { drawerState.close() } }
     fun newChat() {
+        cloudConversationId = null
         if (lines.isNotEmpty()) {
             val title = (lines.firstOrNull { it.user }?.text ?: "Conversation").take(48)
             recent = (listOf(SavedChat(title, lines)) + recent.filterNot { it.title == title }).take(30)
@@ -288,6 +313,12 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
                                         ChatRequest(question, old.map { HistoryItem(if (it.user) "user" else "assistant", it.text) }, provider)
                                     )
                                     lines = lines + ChatLine(false, response.reply)
+                                    if (activeConversation != null && !userId.isNullOrBlank()) {
+                                        OrbiaApiClient.service.insertMessages("Bearer $token", body = listOf(
+                                            MessageDto(conversation_id = activeConversation, user_id = userId, role = "assistant", content = response.reply)
+                                        ))
+                                        OrbiaApiClient.service.updateConversation("Bearer $token", "eq.$activeConversation", body = mapOf("updated_at" to java.time.Instant.now().toString()))
+                                    }
                                 } catch (_: Exception) { error = "Unable to reach Orbia. Check your connection and API setup." }
                                 finally { busy = false }
                             }
