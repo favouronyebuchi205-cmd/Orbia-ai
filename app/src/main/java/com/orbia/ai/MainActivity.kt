@@ -46,6 +46,7 @@ private val Ink = Color(0xFF171717)
 private val Muted = Color(0xFF858585)
 private data class ChatLine(val user: Boolean, val text: String)
 private data class SavedChat(val title: String, val lines: List<ChatLine>, val id: String? = null)
+private data class OnboardingDraft(val fullName: String = "", val nickname: String = "", val nationality: String = "", val interests: List<String> = emptyList(), val learningGoal: String = "", val responseStyle: String = "friendly", val answerLength: String = "balanced", val bio: String = "")
 private fun loadRecentChats(store: SharedPreferences): List<SavedChat> = try {
     val json = store.getString("recent_chats", "[]") ?: "[]"
     val type = object : TypeToken<List<SavedChat>>() {}.type
@@ -96,6 +97,8 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("signin") }
+    var showWelcome by remember { mutableStateOf(true) }
+    var onboardingDraft by remember { mutableStateOf(OnboardingDraft()) }
     var verify by remember { mutableStateOf(false) }
     var recovery by remember { mutableStateOf(false) }
     var newPassword by remember { mutableStateOf("") }
@@ -243,11 +246,23 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
                                 mode = "signin"
                                 message = "Password updated. Sign in with your new password."
                             } else {
-                                token = response.access_token ?: error("Email verified. Please sign in.")
+                                val verifiedToken = response.access_token ?: error("Email verified but no session was returned. Please sign in.")
+                                val userId = response.user?.id ?: error("Email verified but the account ID was missing.")
+                                OrbiaApiClient.service.saveProfile("Bearer $verifiedToken", body = OrbiaProfile(
+                                    id = userId, display_name = onboardingDraft.fullName.trim(),
+                                    nickname = onboardingDraft.nickname.trim(), nationality = onboardingDraft.nationality.trim(),
+                                    interests = onboardingDraft.interests, bio = onboardingDraft.bio.trim()
+                                ))
+                                OrbiaApiClient.service.savePreferences("Bearer $verifiedToken", body = OrbiaPreferences(
+                                    user_id = userId, favorite_topics = onboardingDraft.interests,
+                                    response_style = onboardingDraft.responseStyle, answer_length = onboardingDraft.answerLength,
+                                    learning_goal = onboardingDraft.learningGoal, onboarding_completed = true
+                                ))
+                                token = verifiedToken
                                 saveSession(response)
                             }
                         } else if (mode == "signup") {
-                            OrbiaApiClient.service.signUp(AuthCredentials(email.trim(), password))
+                            OrbiaApiClient.service.signUp(AuthSignupRequest(email.trim(), password, mapOf("display_name" to onboardingDraft.fullName.trim(), "nickname" to onboardingDraft.nickname.trim(), "nationality" to onboardingDraft.nationality.trim())))
                             verify = true
                             message = "Check your email for the verification code."
                         } else {
@@ -267,8 +282,8 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
                 else Text(if (verify) if (recovery) "Verify & update password" else "Verify email" else if (mode == "signup") "Create account" else "Sign in")
             }
             if (!verify) {
-                TextButton(onClick = { mode = if (mode == "signup") "signin" else "signup"; message = "" }) {
-                    Text(if (mode == "signup") "Already registered? Sign in" else "Create an account", color = Red)
+                TextButton(onClick = { if (mode == "signup") { mode = "signin"; showWelcome = false } else { onboardingDraft = OnboardingDraft(); mode = "signup" }; message = "" }) {
+                    Text(if (mode == "signup") "Already registered? Sign in" else "New to Orbia? Create an account", color = Red)
                 }
                 TextButton(onClick = {
                     scope.launch {
