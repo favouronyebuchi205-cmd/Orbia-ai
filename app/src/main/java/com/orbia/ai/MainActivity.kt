@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -771,6 +772,7 @@ private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OnboardingScreen(initial: OnboardingDraft, onBack: () -> Unit, onContinue: (OnboardingDraft) -> Unit) {
     var page by remember { mutableIntStateOf(0) }
