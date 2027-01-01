@@ -41,7 +41,7 @@ interface OrbiaApi {
     @POST("auth/v1/token?grant_type=password") suspend fun signIn(@Body body: AuthCredentials): AuthResponse
     @POST("auth/v1/token?grant_type=refresh_token") suspend fun refresh(@Body body: RefreshRequest): AuthResponse
     @POST("auth/v1/verify") suspend fun verify(@Body body: VerifyRequest): AuthResponse
-    @POST("auth/v1/recover") suspend fun recover(@Body body: Map<String, String>)
+    @POST("auth/v1/recover") suspend fun recover(@Query("redirect_to") redirectTo: String, @Body body: Map<String, String>)
     @PUT("auth/v1/user") suspend fun updatePassword(@Header("Authorization") bearer: String, @Body body: PasswordUpdate): AuthUser
     @POST("auth/v1/logout") suspend fun signOut(@Header("Authorization") bearer: String)
 
