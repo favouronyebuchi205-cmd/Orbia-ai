@@ -10,6 +10,9 @@ data class HistoryItem(val role: String, val text: String)
 data class ChatRequest(val message: String, val history: List<HistoryItem>, val provider: String = "gemini", val imageBase64: String? = null, val imageMimeType: String? = null)
 data class ChatResponse(val reply: String, val provider: String? = null, val model: String? = null)
 data class AuthCredentials(val email: String, val password: String)
+data class AuthSignupRequest(val email: String, val password: String, val data: Map<String, String>)
+data class OrbiaProfile(val id: String, val display_name: String, val nickname: String, val nationality: String, val interests: List<String>, val bio: String)
+data class OrbiaPreferences(val user_id: String, val favorite_topics: List<String>, val response_style: String, val answer_length: String, val learning_goal: String, val onboarding_completed: Boolean)
 data class VerifyRequest(val email: String, val token: String, val type: String = "signup")
 data class VerifyLinkRequest(val token_hash: String, val type: String = "recovery")
 data class AuthResponse(
@@ -38,7 +41,9 @@ data class MessageDto(
 )
 
 interface OrbiaApi {
-    @POST("auth/v1/signup") suspend fun signUp(@Body body: AuthCredentials): AuthResponse
+    @POST("auth/v1/signup") suspend fun signUp(@Body body: AuthSignupRequest): AuthResponse
+    @POST("rest/v1/profiles") suspend fun saveProfile(@Header("Authorization") bearer: String, @Header("Prefer") prefer: String = "resolution=merge-duplicates,return=minimal", @Body body: OrbiaProfile)
+    @POST("rest/v1/user_preferences") suspend fun savePreferences(@Header("Authorization") bearer: String, @Header("Prefer") prefer: String = "resolution=merge-duplicates,return=minimal", @Body body: OrbiaPreferences)
     @POST("auth/v1/token?grant_type=password") suspend fun signIn(@Body body: AuthCredentials): AuthResponse
     @POST("auth/v1/token?grant_type=refresh_token") suspend fun refresh(@Body body: RefreshRequest): AuthResponse
     @POST("auth/v1/verify") suspend fun verify(@Body body: VerifyRequest): AuthResponse
