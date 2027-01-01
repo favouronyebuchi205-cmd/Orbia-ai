@@ -74,7 +74,6 @@ Deno.serve(async (req: Request) => {
     let reply = "";
     if (provider === "gemini") reply = result?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("").trim() ?? "";
     else reply = result?.choices?.[0]?.message?.content?.trim() ?? "";
-    else reply = result?.choices?.[0]?.message?.content?.trim() ?? "";
     if (!reply) return json({ error: "The AI provider returned an empty response." }, 502);
     return json({ reply, provider, model });
   } catch (error) {
