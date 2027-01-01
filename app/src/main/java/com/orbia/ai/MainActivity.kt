@@ -1,9 +1,11 @@
 package com.orbia.ai
 
+import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,68 +27,421 @@ import androidx.security.crypto.MasterKey
 import com.orbia.ai.data.*
 import kotlinx.coroutines.launch
 
-private val Red=Color(0xFFD71928)
-private val Ink=Color(0xFF171717)
-private val Muted=Color(0xFF858585)
-private data class ChatLine(val user:Boolean,val text:String)
+private val Red = Color(0xFFD71928)
+private val Ink = Color(0xFF171717)
+private val Muted = Color(0xFF858585)
+private data class ChatLine(val user: Boolean, val text: String)
 
-class MainActivity:ComponentActivity(){
- override fun onCreate(savedInstanceState:Bundle?){
-  super.onCreate(savedInstanceState)
-  val key=MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-  val store=EncryptedSharedPreferences.create(this,"orbia_session",key,EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
-  setContent { OrbiaRoot(store.getString("access",null),{v->if(v==null)store.edit().clear().apply() else store.edit().putString("access",v).apply()}) }
- }
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val key = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+        val store = EncryptedSharedPreferences.create(
+            this, "orbia_session", key,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+        setContent {
+            OrbiaRoot(
+                initial = store.getString("access", null),
+                store = store,
+                saveToken = { value ->
+                    if (value == null) store.edit().remove("access").apply()
+                    else store.edit().putString("access", value).apply()
+                }
+            )
+        }
+    }
 }
-@Composable private fun OrbiaRoot(initial:String?,save:(String?)->Unit){
- var token by remember { mutableStateOf(initial) }
- var email by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }; var code by remember { mutableStateOf("") }
- var mode by remember { mutableStateOf("signin") }; var verify by remember { mutableStateOf(false) }
- var busy by remember { mutableStateOf(false) }; var message by remember { mutableStateOf("") }
- val scope=rememberCoroutineScope()
- if(token.isNullOrBlank()){
-  Column(Modifier.fillMaxSize().background(Color(0xFFF8F8F8)).padding(24.dp),verticalArrangement=Arrangement.Center){
-   Box(Modifier.size(52.dp).background(Red,RoundedCornerShape(16.dp)),contentAlignment=Alignment.Center){Text("✳",color=Color.White,fontSize=30.sp)}
-   Spacer(Modifier.height(24.dp));Text(if(verify)"Verify your email" else if(mode=="signup")"Create your account" else "Welcome back",fontSize=29.sp,fontWeight=FontWeight.Bold,color=Ink)
-   Text(if(verify)"Enter the code sent to $email" else "Sign in to continue to Orbia AI.",color=Muted)
-   Spacer(Modifier.height(22.dp))
-   if(!verify){OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text("Email address")},singleLine=true);Spacer(Modifier.height(10.dp));OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text("Password")},visualTransformation=PasswordVisualTransformation(),singleLine=true)}
-   else OutlinedTextField(code,{code=it},Modifier.fillMaxWidth(),label={Text("Verification code")},singleLine=true)
-   if(message.isNotBlank()){Spacer(Modifier.height(8.dp));Text(message,color=Red,fontSize=12.sp)}
-   Spacer(Modifier.height(16.dp))
-   Button(onClick={scope.launch{busy=true;message="";try{
-    if(verify){val r=OrbiaApiClient.service.verify(VerifyRequest(email.trim(),code.trim()));token=r.access_token?:error("Email verified. Please sign in.");save(token)}
-    else if(mode=="signup"){OrbiaApiClient.service.signUp(AuthCredentials(email.trim(),password));verify=true;message="Check your email for the verification code."}
-    else{val r=OrbiaApiClient.service.signIn(AuthCredentials(email.trim(),password));token=r.access_token?:error("No session returned.");save(token)}
-   }catch(e:Exception){message=e.message?.take(180)?: "Please check your details and try again."}finally{busy=false}}},Modifier.fillMaxWidth().height(50.dp),enabled=!busy&&(if(verify)code.isNotBlank() else email.contains("@")&&password.length>=6),colors=ButtonDefaults.buttonColors(containerColor=Red)){
-    if(busy)CircularProgressIndicator(Modifier.size(20.dp),color=Color.White) else Text(if(verify)"Verify email" else if(mode=="signup")"Create account" else "Sign in")
-   }
-   if(!verify){TextButton(onClick={mode=if(mode=="signup")"signin" else "signup";message=""}){Text(if(mode=="signup")"Already registered? Sign in" else "Create an account",color=Red)}
-    TextButton(onClick={scope.launch{busy=true;try{OrbiaApiClient.service.recover(mapOf("email" to email.trim()));message="If the account exists, a reset email has been sent."}catch(_:Exception){message="Unable to request reset."}finally{busy=false}}}){Text("Forgot password?",color=Muted)}}
-  }
- }else OrbiaChat(token!!,onSignOut={token=null;save(null)})
+
+@Composable
+private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveToken: (String?) -> Unit) {
+    var token by remember { mutableStateOf(initial) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var mode by remember { mutableStateOf("signin") }
+    var verify by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    if (token.isNullOrBlank()) {
+        Column(
+            Modifier.fillMaxSize().background(Color(0xFFF8F8F8)).padding(24.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(Modifier.size(52.dp).background(Red, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+                Text("✳", color = Color.White, fontSize = 30.sp)
+            }
+            Spacer(Modifier.height(24.dp))
+            Text(if (verify) "Verify your email" else if (mode == "signup") "Create your account" else "Welcome back", fontSize = 29.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text(if (verify) "Enter the code sent to $email" else "Sign in to continue to Orbia AI.", color = Muted)
+            Spacer(Modifier.height(22.dp))
+            if (!verify) {
+                OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email address") }, singleLine = true)
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+            } else OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Verification code") }, singleLine = true)
+            if (message.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(message, color = Red, fontSize = 12.sp) }
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = { scope.launch {
+                    busy = true; message = ""
+                    try {
+                        if (verify) {
+                            val response = OrbiaApiClient.service.verify(VerifyRequest(email.trim(), code.trim()))
+                            token = response.access_token ?: error("Email verified. Please sign in.")
+                            token?.let(saveToken)
+                        } else if (mode == "signup") {
+                            OrbiaApiClient.service.signUp(AuthCredentials(email.trim(), password))
+                            verify = true
+                            message = "Check your email for the verification code."
+                        } else {
+                            val response = OrbiaApiClient.service.signIn(AuthCredentials(email.trim(), password))
+                            token = response.access_token ?: error("No session returned.")
+                            token?.let(saveToken)
+                        }
+                    } catch (e: Exception) {
+                        message = e.message?.take(180) ?: "Please check your details and try again."
+                    } finally { busy = false }
+                } },
+                Modifier.fillMaxWidth().height(50.dp),
+                enabled = !busy && (if (verify) code.isNotBlank() else email.contains("@") && password.length >= 6),
+                colors = ButtonDefaults.buttonColors(containerColor = Red)
+            ) {
+                if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White)
+                else Text(if (verify) "Verify email" else if (mode == "signup") "Create account" else "Sign in")
+            }
+            if (!verify) {
+                TextButton(onClick = { mode = if (mode == "signup") "signin" else "signup"; message = "" }) {
+                    Text(if (mode == "signup") "Already registered? Sign in" else "Create an account", color = Red)
+                }
+                TextButton(onClick = {
+                    scope.launch {
+                        busy = true
+                        try {
+                            OrbiaApiClient.service.recover(mapOf("email" to email.trim()))
+                            message = "If the account exists, a reset email has been sent."
+                        } catch (_: Exception) { message = "Unable to request reset." }
+                        finally { busy = false }
+                    }
+                }) { Text("Forgot password?", color = Muted) }
+            }
+        }
+    } else {
+        OrbiaChat(token!!, email, store, onSignOut = { token = null; saveToken(null) })
+    }
 }
+
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun OrbiaChat(token:String,onSignOut:()->Unit){
- var drawer by remember{mutableStateOf(false)};var prompt by remember{mutableStateOf("")};var lines by remember{mutableStateOf(listOf<ChatLine>())};var recent by remember{mutableStateOf(listOf<Pair<String,List<ChatLine>>>())};var settings by remember{mutableStateOf(false)};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf("")}
- val scope=rememberCoroutineScope()
- fun newChat(){if(lines.isNotEmpty())recent=listOf((lines.firstOrNull{it.user}?.text?: "Conversation").take(40) to lines)+recent;lines=emptyList();prompt="";settings=false;drawer=false}
- ModalNavigationDrawer(drawerState=rememberDrawerState(DrawerValue.Closed),drawerContent={ModalDrawerSheet(Modifier.width(300.dp),drawerContainerColor=Color.White){
-  Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(35.dp).background(Red,CircleShape),contentAlignment=Alignment.Center){Text("✳",color=Color.White)};Spacer(Modifier.width(10.dp));Text("Orbia AI",fontWeight=FontWeight.Bold,fontSize=19.sp)}
-  NavigationDrawerItem(label={Text("New chat")},selected=false,onClick={newChat()},icon={Icon(Icons.Outlined.AddComment,null)},modifier=Modifier.padding(horizontal=10.dp))
-  Text("RECENT CHATS",Modifier.padding(start=25.dp,top=24.dp,bottom=8.dp),fontSize=11.sp,color=Muted,fontWeight=FontWeight.Bold)
-  if(recent.isEmpty())Text("Your recent chats appear here.",Modifier.padding(20.dp),color=Muted,fontSize=13.sp)
-  recent.forEach{item->NavigationDrawerItem(label={Text(item.first,maxLines=1)},selected=false,onClick={lines=item.second;settings=false;drawer=false},icon={Icon(Icons.Outlined.ChatBubbleOutline,null)},modifier=Modifier.padding(horizontal=10.dp))}
-  Spacer(Modifier.weight(1f))
-  NavigationDrawerItem(label={Text("Settings")},selected=settings,onClick={settings=true;drawer=false},icon={Icon(Icons.Outlined.Settings,null)},modifier=Modifier.padding(horizontal=10.dp))
-  NavigationDrawerItem(label={Text("Sign out")},selected=false,onClick=onSignOut,icon={Icon(Icons.Outlined.Logout,null)},modifier=Modifier.padding(horizontal=10.dp))
- }},gesturesEnabled=true){
- Scaffold(containerColor=Color(0xFFF7F7F7),topBar={TopAppBar(title={Column{Text(if(settings)"Settings" else "Orbia AI",fontWeight=FontWeight.SemiBold,color=Ink);Text("Your everyday AI assistant",fontSize=11.sp,color=Muted)}},navigationIcon={IconButton(onClick={drawer=true}){Icon(Icons.Outlined.Menu,null)}},colors=TopAppBarDefaults.topAppBarColors(containerColor=Color(0xFFFFE8E9)) )},bottomBar={if(!settings)Row(Modifier.fillMaxWidth().padding(10.dp).background(Color.White,RoundedCornerShape(22.dp)).padding(6.dp),verticalAlignment=Alignment.CenterVertically){
-  OutlinedTextField(prompt,{prompt=it},Modifier.weight(1f),placeholder={Text("Ask anything…")},maxLines=4)
-  IconButton(enabled=prompt.isNotBlank()&&!busy,onClick={val q=prompt.trim();val old=lines;lines=old+ChatLine(true,q);prompt="";busy=true;error="";scope.launch{try{val r=OrbiaApiClient.service.sendMessage("Bearer $token",ChatRequest(q,old.map{HistoryItem(if(it.user)"user" else "assistant",it.text)}));lines=lines+ChatLine(false,r.reply)}catch(_:Exception){error="Unable to reach Orbia. Check connection and API setup."}finally{busy=false}}},modifier=Modifier.size(45.dp).background(Red,CircleShape)){Icon(Icons.Outlined.Send,null,tint=Color.White)}
- }}){p->
- if(settings)Column(Modifier.fillMaxSize().padding(p).padding(22.dp)){Text("Settings",fontSize=25.sp,fontWeight=FontWeight.Bold);Text("Account and preferences",color=Muted);Spacer(Modifier.height(20.dp));OutlinedButton(onClick=onSignOut){Text("Sign out")}}
- else if(lines.isEmpty())Column(Modifier.fillMaxSize().padding(p).padding(24.dp),verticalArrangement=Arrangement.Center){Text("Hi there,",color=Ink);Text("What would you like to explore today?",fontSize=29.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,color=Ink);Spacer(Modifier.height(22.dp));Text("Ask a question and get a clear, helpful answer.",color=Muted);Spacer(Modifier.height(16.dp));listOf("Explain something to me","Help me with homework","Write a professional message").forEach{AssistChip(onClick={prompt=it},label={Text(it)})}}
- else LazyColumn(Modifier.fillMaxSize().padding(p).padding(horizontal=15.dp),contentPadding=PaddingValues(vertical=14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){items(lines){m->Row(Modifier.fillMaxWidth(),horizontalArrangement=if(m.user)Arrangement.End else Arrangement.Start){Surface(color=if(m.user)Color(0xFFFFE5E7)else Color.White,shape=RoundedCornerShape(17.dp)){Text(m.text,Modifier.padding(14.dp),color=Ink)}}};if(busy)item{Text("Orbia is thinking…",color=Muted)};if(error.isNotBlank())item{Text(error,color=Red)}}
- }}
+@Composable
+private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferences, onSignOut: () -> Unit) {
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    var prompt by remember { mutableStateOf("") }
+    var lines by remember { mutableStateOf(listOf<ChatLine>()) }
+    var recent by remember { mutableStateOf(listOf<Pair<String, List<ChatLine>>>()) }
+    var settings by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    fun closeDrawer() { scope.launch { drawerState.close() } }
+    fun newChat() {
+        if (lines.isNotEmpty()) {
+            val title = (lines.firstOrNull { it.user }?.text ?: "Conversation").take(48)
+            recent = listOf(title to lines) + recent.filterNot { it.first == title }
+        }
+        lines = emptyList()
+        prompt = ""
+        error = ""
+        settings = false
+        closeDrawer()
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(Modifier.width(310.dp), drawerContainerColor = Color.White) {
+                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(35.dp).background(Red, CircleShape), contentAlignment = Alignment.Center) { Text("✳", color = Color.White) }
+                    Spacer(Modifier.width(10.dp))
+                    Text("Orbia AI", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Ink)
+                }
+                NavigationDrawerItem(
+                    label = { Text("New chat") }, selected = false,
+                    onClick = { newChat() }, icon = { Icon(Icons.Outlined.AddComment, null) },
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                )
+                Text("RECENT CHATS", Modifier.padding(start = 25.dp, top = 24.dp, bottom = 8.dp), fontSize = 11.sp, color = Muted, fontWeight = FontWeight.Bold)
+                if (recent.isEmpty()) Text("Your recent chats appear here.", Modifier.padding(20.dp), color = Muted, fontSize = 13.sp)
+                recent.forEach { item ->
+                    NavigationDrawerItem(
+                        label = { Text(item.first, maxLines = 1) }, selected = false,
+                        onClick = { lines = item.second; settings = false; error = ""; closeDrawer() },
+                        icon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                NavigationDrawerItem(
+                    label = { Text("Settings") }, selected = settings,
+                    onClick = { settings = true; closeDrawer() },
+                    icon = { Icon(Icons.Outlined.Settings, null) },
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Sign out") }, selected = false,
+                    onClick = onSignOut, icon = { Icon(Icons.Outlined.Logout, null) },
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    ) {
+        Scaffold(
+            containerColor = Color(0xFFF7F7F7),
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(if (settings) "Settings" else "Orbia AI", fontWeight = FontWeight.SemiBold, color = Ink)
+                            Text(if (settings) "Personalise your experience" else "Your everyday AI assistant", fontSize = 11.sp, color = Muted)
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) { Icon(Icons.Outlined.Menu, contentDescription = "Open navigation") }
+                    },
+                    actions = {
+                        if (settings) IconButton(onClick = { settings = false }) { Icon(Icons.Outlined.Close, contentDescription = "Close settings") }
+                        else IconButton(onClick = { newChat() }) { Icon(Icons.Outlined.Add, contentDescription = "New chat") }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFFFFE8E9))
+                )
+            },
+            bottomBar = {
+                if (!settings) Row(
+                    Modifier.fillMaxWidth().padding(10.dp).background(Color.White, RoundedCornerShape(22.dp)).padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(prompt, { prompt = it }, Modifier.weight(1f), placeholder = { Text("Ask anything…") }, maxLines = 4)
+                    IconButton(
+                        enabled = prompt.isNotBlank() && !busy,
+                        onClick = {
+                            val question = prompt.trim()
+                            val old = lines
+                            lines = old + ChatLine(true, question)
+                            prompt = ""; busy = true; error = ""
+                            scope.launch {
+                                try {
+                                    val response = OrbiaApiClient.service.sendMessage(
+                                        "Bearer $token",
+                                        ChatRequest(question, old.map { HistoryItem(if (it.user) "user" else "assistant", it.text) })
+                                    )
+                                    lines = lines + ChatLine(false, response.reply)
+                                } catch (_: Exception) { error = "Unable to reach Orbia. Check your connection and API setup." }
+                                finally { busy = false }
+                            }
+                        },
+                        modifier = Modifier.size(45.dp).background(Red, CircleShape)
+                    ) { Icon(Icons.Outlined.Send, null, tint = Color.White) }
+                }
+            }
+        ) { padding ->
+            if (settings) {
+                SettingsScreen(
+                    email = accountEmail,
+                    store = store,
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    onSignOut = onSignOut
+                )
+            } else if (lines.isEmpty()) {
+                Column(Modifier.fillMaxSize().padding(padding).padding(24.dp), verticalArrangement = Arrangement.Center) {
+                    Text("Hi there,", color = Ink)
+                    Text("What would you like to explore today?", fontSize = 29.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Spacer(Modifier.height(22.dp))
+                    Text("Ask a question and get a clear, helpful answer.", color = Muted)
+                    Spacer(Modifier.height(16.dp))
+                    listOf("Explain something to me", "Help me with homework", "Write a professional message").forEach {
+                        AssistChip(onClick = { prompt = it }, label = { Text(it) })
+                    }
+                }
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize().padding(padding).padding(horizontal = 15.dp),
+                    contentPadding = PaddingValues(vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(lines) { item ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (item.user) Arrangement.End else Arrangement.Start) {
+                            Surface(color = if (item.user) Color(0xFFFFE5E7) else Color.White, shape = RoundedCornerShape(17.dp)) {
+                                Text(item.text, Modifier.padding(14.dp), color = Ink)
+                            }
+                        }
+                    }
+                    if (busy) item { Text("Orbia is thinking…", color = Muted) }
+                    if (error.isNotBlank()) item { Text(error, color = Red) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(email: String, store: SharedPreferences, modifier: Modifier = Modifier, onSignOut: () -> Unit) {
+    var notifications by remember { mutableStateOf(store.getBoolean("setting_notifications", true)) }
+    var sound by remember { mutableStateOf(store.getBoolean("setting_sound", true)) }
+    var haptics by remember { mutableStateOf(store.getBoolean("setting_haptics", true)) }
+    var compact by remember { mutableStateOf(store.getBoolean("setting_compact", false)) }
+    var answerLength by remember { mutableStateOf(store.getString("setting_answer_length", "Balanced") ?: "Balanced") }
+    var theme by remember { mutableStateOf(store.getString("setting_theme", "System") ?: "System") }
+
+    fun saveBoolean(key: String, value: Boolean) { store.edit().putBoolean(key, value).apply() }
+    LazyColumn(modifier.padding(horizontal = 18.dp), contentPadding = PaddingValues(top = 18.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Text("Account", fontSize = 13.sp, color = Muted, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Surface(color = Color.White, shape = RoundedCornerShape(18.dp)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(46.dp).background(Color(0xFFFFE5E7), CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Person, null, tint = Red, modifier = Modifier.size(25.dp))
+                    }
+                    Spacer(Modifier.width(13.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Your Orbia account", fontWeight = FontWeight.SemiBold, color = Ink)
+                        Text(email.ifBlank { "Signed-in account" }, color = Muted, fontSize = 12.sp)
+                    }
+                    Icon(Icons.Outlined.ChevronRight, null, tint = Muted)
+                }
+            }
+        }
+        item { SettingsHeader("Personalisation") }
+        item {
+            SettingsCard {
+                SettingsRow(Icons.Outlined.Tune, "Default answer length", "Choose how detailed answers should be") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Brief", "Balanced", "Detailed").forEach { choice ->
+                            FilterChip(selected = answerLength == choice, onClick = {
+                                answerLength = choice
+                                store.edit().putString("setting_answer_length", choice).apply()
+                            }, label = { Text(choice, fontSize = 11.sp) })
+                        }
+                    }
+                }
+                HorizontalDivider(color = Color(0xFFF0F0F0))
+                SettingsRow(Icons.Outlined.Palette, "Appearance", "Theme preference") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Light", "Dark", "System").forEach { choice ->
+                            FilterChip(selected = theme == choice, onClick = {
+                                theme = choice
+                                store.edit().putString("setting_theme", choice).apply()
+                            }, label = { Text(choice, fontSize = 11.sp) })
+                        }
+                    }
+                }
+                HorizontalDivider(color = Color(0xFFF0F0F0))
+                SettingsToggle(Icons.Outlined.ViewCompact, "Compact chat", "Use a more compact conversation layout", compact) {
+                    compact = it; saveBoolean("setting_compact", it)
+                }
+            }
+        }
+        item { SettingsHeader("App preferences") }
+        item {
+            SettingsCard {
+                SettingsToggle(Icons.Outlined.Notifications, "Notifications", "Allow Orbia to show notifications", notifications) {
+                    notifications = it; saveBoolean("setting_notifications", it)
+                }
+                HorizontalDivider(color = Color(0xFFF0F0F0))
+                SettingsToggle(Icons.Outlined.VolumeUp, "Sound effects", "Play subtle interface sounds", sound) {
+                    sound = it; saveBoolean("setting_sound", it)
+                }
+                HorizontalDivider(color = Color(0xFFF0F0F0))
+                SettingsToggle(Icons.Outlined.Vibration, "Haptic feedback", "Use vibration for supported interactions", haptics) {
+                    haptics = it; saveBoolean("setting_haptics", it)
+                }
+            }
+        }
+        item { SettingsHeader("Data controls") }
+        item {
+            SettingsCard {
+                SettingsRow(Icons.Outlined.DeleteSweep, "Clear local preferences", "Reset saved display and app preferences", danger = true) {
+                    TextButton(onClick = {
+                        store.edit().remove("setting_notifications").remove("setting_sound")
+                            .remove("setting_haptics").remove("setting_compact")
+                            .remove("setting_answer_length").remove("setting_theme").apply()
+                        notifications = true; sound = true; haptics = true; compact = false
+                        answerLength = "Balanced"; theme = "System"
+                    }) { Text("Reset", color = Red) }
+                }
+                HorizontalDivider(color = Color(0xFFF0F0F0))
+                SettingsRow(Icons.Outlined.PrivacyTip, "Privacy", "Your chats are associated with your account.") {}
+            }
+        }
+        item { SettingsHeader("About") }
+        item {
+            SettingsCard {
+                SettingsRow(Icons.Outlined.Info, "About Orbia AI", "Your everyday AI assistant · Version 0.2.0") {}
+                HorizontalDivider(color = Color(0xFFF0F0F0))
+                SettingsRow(Icons.Outlined.Description, "Terms and privacy", "Review how the app handles your information") {}
+            }
+        }
+        item {
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Red)) {
+                Icon(Icons.Outlined.Logout, null); Spacer(Modifier.width(8.dp)); Text("Sign out")
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Orbia AI", Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = Muted, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun SettingsHeader(title: String) {
+    Text(title, Modifier.padding(start = 3.dp, top = 18.dp, bottom = 3.dp), fontSize = 13.sp, color = Muted, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(color = Color.White, shape = RoundedCornerShape(18.dp)) {
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    danger: Boolean = false,
+    trailing: @Composable () -> Unit = {}
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = if (danger) Red else Muted, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (danger) Red else Ink, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            Text(subtitle, color = Muted, fontSize = 11.sp)
+        }
+        trailing()
+    }
+}
+
+@Composable
+private fun SettingsToggle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = Muted, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Ink, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            Text(subtitle, color = Muted, fontSize = 11.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Red))
+    }
 }
