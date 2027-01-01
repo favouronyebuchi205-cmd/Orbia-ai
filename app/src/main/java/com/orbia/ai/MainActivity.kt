@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -97,7 +99,7 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("signin") }
-    var showWelcome by remember { mutableStateOf(true) }
+    var showWelcome by remember { mutableStateOf(true) }\n    var onboardingVisible by remember { mutableStateOf(false) }
     var onboardingDraft by remember { mutableStateOf(OnboardingDraft()) }
     var verify by remember { mutableStateOf(false) }
     var recovery by remember { mutableStateOf(false) }
@@ -282,7 +284,7 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
                 else Text(if (verify) if (recovery) "Verify & update password" else "Verify email" else if (mode == "signup") "Create account" else "Sign in")
             }
             if (!verify) {
-                TextButton(onClick = { if (mode == "signup") { mode = "signin"; showWelcome = false } else { onboardingDraft = OnboardingDraft(); mode = "signup" }; message = "" }) {
+                TextButton(onClick = { if (mode == "signup") { mode = "signin"; showWelcome = false } else { onboardingDraft = OnboardingDraft(); mode = "signup"; onboardingVisible = true }; message = "" }) {
                     Text(if (mode == "signup") "Already registered? Sign in" else "New to Orbia? Create an account", color = Red)
                 }
                 TextButton(onClick = {
@@ -734,5 +736,116 @@ private fun SettingsToggle(
             Text(subtitle, color = Muted, fontSize = 11.sp)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Red))
+    }
+}
+
+
+@Composable
+private fun WelcomeScreen(onSignIn: () -> Unit, onCreate: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().background(Color(0xFFF8F8F8)).padding(horizontal = 26.dp, vertical = 34.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(Modifier.size(58.dp).background(Red, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+            Text("✳", color = Color.White, fontSize = 34.sp)
+        }
+        Spacer(Modifier.height(34.dp))
+        Text("Meet Orbia AI", color = Ink, fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 40.sp)
+        Spacer(Modifier.height(12.dp))
+        Text("A helpful space to think, learn, create and get things done.", color = Muted, fontSize = 16.sp, lineHeight = 24.sp)
+        Spacer(Modifier.height(28.dp))
+        listOf("Get clear answers and useful ideas", "Talk to Orbia or share an image", "Personalise answers around your interests").forEach { item ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(30.dp).background(Color(0xFFFFE5E7), CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Check, null, tint = Red, modifier = Modifier.size(17.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(item, color = Ink, fontSize = 14.sp)
+            }
+        }
+        Spacer(Modifier.height(36.dp))
+        Button(onClick = onCreate, Modifier.fillMaxWidth().height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+            Text("Get started · Create account", fontWeight = FontWeight.SemiBold)
+        }
+        TextButton(onClick = onSignIn, Modifier.fillMaxWidth()) { Text("Already have an account? Sign in", color = Red) }
+    }
+}
+
+@Composable
+private fun OnboardingScreen(initial: OnboardingDraft, onBack: () -> Unit, onContinue: (OnboardingDraft) -> Unit) {
+    var page by remember { mutableIntStateOf(0) }
+    var fullName by remember { mutableStateOf(initial.fullName) }
+    var nickname by remember { mutableStateOf(initial.nickname) }
+    var nationality by remember { mutableStateOf(initial.nationality) }
+    var bio by remember { mutableStateOf(initial.bio) }
+    var interests by remember { mutableStateOf(initial.interests.toSet()) }
+    var goal by remember { mutableStateOf(initial.learningGoal) }
+    var style by remember { mutableStateOf(initial.responseStyle) }
+    var length by remember { mutableStateOf(initial.answerLength) }
+    val topics = listOf("Technology", "Business", "Education", "Coding", "Science", "Writing", "Design", "Finance", "Career", "Productivity", "Entertainment", "Personal growth")
+    Column(Modifier.fillMaxSize().background(Color(0xFFF8F8F8)).verticalScroll(rememberScrollState()).padding(24.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { if (page == 0) onBack() else page-- }) { Icon(Icons.Outlined.ArrowBack, "Back", tint = Ink) }
+            Spacer(Modifier.width(8.dp))
+            Text("Set up your Orbia", color = Ink, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text("${page + 1} of 3", color = Muted, fontSize = 12.sp)
+        }
+        LinearProgressIndicator(progress = { (page + 1) / 3f }, Modifier.fillMaxWidth().padding(vertical = 14.dp), color = Red, trackColor = Color(0xFFEADBDD))
+        when (page) {
+            0 -> {
+                Text("Let’s get to know you.", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text("Add a few details so Orbia can make your experience feel more personal.", color = Muted, lineHeight = 22.sp)
+                Spacer(Modifier.height(22.dp))
+                OutlinedTextField(fullName, { fullName = it }, Modifier.fillMaxWidth(), label = { Text("Your full name") }, singleLine = true)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(nickname, { nickname = it }, Modifier.fillMaxWidth(), label = { Text("What should Orbia call you?") }, singleLine = true)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(nationality, { nationality = it }, Modifier.fillMaxWidth(), label = { Text("Nationality (optional)") }, placeholder = { Text("e.g. Nigerian") }, singleLine = true)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(bio, { bio = it }, Modifier.fillMaxWidth(), label = { Text("A little about you (optional)") }, minLines = 2)
+            }
+            1 -> {
+                Text("What are you into?", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text("Choose a few topics you enjoy. You can change these later.", color = Muted, lineHeight = 22.sp)
+                Spacer(Modifier.height(22.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    topics.forEach { topic ->
+                        FilterChip(selected = topic in interests, onClick = {
+                            interests = if (topic in interests) interests - topic else interests + topic
+                        }, label = { Text(topic) })
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                OutlinedTextField(goal, { goal = it }, Modifier.fillMaxWidth(), label = { Text("What would you like to achieve?") }, placeholder = { Text("e.g. Learn coding, grow my business…") }, minLines = 2)
+            }
+            else -> {
+                Text("How should Orbia help?", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text("Choose the response style that feels right. You can update it anytime.", color = Muted, lineHeight = 22.sp)
+                Spacer(Modifier.height(22.dp))
+                Text("Response style", color = Ink, fontWeight = FontWeight.SemiBold)
+                listOf("friendly" to "Friendly and natural", "professional" to "Professional", "simple" to "Simple and direct", "detailed" to "Detailed and thorough").forEach { (value, label) ->
+                    Row(Modifier.fillMaxWidth().clickable { style = value }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = style == value, onClick = { style = value }, colors = RadioButtonDefaults.colors(selectedColor = Red))
+                        Text(label, color = Ink)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Answer length", color = Ink, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("short" to "Brief", "balanced" to "Balanced", "detailed" to "Detailed").forEach { (value, label) ->
+                        FilterChip(selected = length == value, onClick = { length = value }, label = { Text(label) })
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+        Button(
+            onClick = { if (page < 2) page++ else onContinue(OnboardingDraft(fullName, nickname, nationality, interests.toList(), goal, style, length, bio)) },
+            Modifier.fillMaxWidth().height(52.dp),
+            enabled = page != 0 || fullName.isNotBlank(),
+            colors = ButtonDefaults.buttonColors(containerColor = Red)
+        ) { Text(if (page == 2) "Continue to create account" else "Continue") }
+        if (page > 0) TextButton(onClick = { page-- }, Modifier.fillMaxWidth()) { Text("Back", color = Muted) }
     }
 }
