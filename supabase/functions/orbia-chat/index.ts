@@ -22,7 +22,7 @@ Deno.serve(async (req: Request) => {
   const message = body.message.trim();
   if (message.length > MAX_MESSAGE_CHARS) return json({ error: "Message is too long.", max_chars: MAX_MESSAGE_CHARS }, 413);
   const provider = typeof body.provider === "string" ? body.provider.toLowerCase() : "gemini";
-  if (!["gemini", "claude", "openrouter"].includes(provider)) return json({ error: "Unsupported AI provider." }, 400);
+  if (!["gemini", "groq", "openrouter"].includes(provider)) return json({ error: "Unsupported AI provider." }, 400);
   const raw = Array.isArray(body.history) ? body.history.slice(-MAX_HISTORY_ITEMS) : [];
   const history = raw.flatMap((item) => {
     if (!item || typeof item !== "object") return [];
@@ -46,13 +46,13 @@ Deno.serve(async (req: Request) => {
         body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig: { temperature: 0.7, maxOutputTokens: 1600 } }),
         signal: AbortSignal.timeout(45000),
       });
-    } else if (provider === "claude") {
-      const key = Deno.env.get("ANTHROPIC_API_KEY");
-      if (!key) return json({ error: "Claude is not configured. Add ANTHROPIC_API_KEY to Supabase secrets." }, 503);
-      model = Deno.env.get("CLAUDE_MODEL") || "claude-3-7-sonnet-latest";
-      upstream = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST", headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-        body: JSON.stringify({ model, system: systemPrompt, max_tokens: 1600, messages: [...history, { role: "user", content: message }] }),
+    } else if (provider === "groq") {
+      const key = Deno.env.get("GROQ_API_KEY");
+      if (!key) return json({ error: "Groq is not configured. Add GROQ_API_KEY to Supabase secrets." }, 503);
+      model = Deno.env.get("GROQ_MODEL") || "llama-3.3-70b-versatile";
+      upstream = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST", headers: { "content-type": "application/json", "authorization": `Bearer ${key}` },
+        body: JSON.stringify({ model, messages: [{ role: "system", content: systemPrompt }, ...history, { role: "user", content: message }], temperature: 0.7, max_tokens: 1600 }),
         signal: AbortSignal.timeout(45000),
       });
     } else {
@@ -73,7 +73,7 @@ Deno.serve(async (req: Request) => {
     }
     let reply = "";
     if (provider === "gemini") reply = result?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("").trim() ?? "";
-    else if (provider === "claude") reply = result?.content?.filter((p: { type?: string }) => p.type === "text").map((p: { text?: string }) => p.text ?? "").join("").trim() ?? "";
+    else reply = result?.choices?.[0]?.message?.content?.trim() ?? "";
     else reply = result?.choices?.[0]?.message?.content?.trim() ?? "";
     if (!reply) return json({ error: "The AI provider returned an empty response." }, 502);
     return json({ reply, provider, model });
