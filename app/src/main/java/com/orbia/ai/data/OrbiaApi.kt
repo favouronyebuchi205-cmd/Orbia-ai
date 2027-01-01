@@ -7,7 +7,7 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.*
 
 data class HistoryItem(val role: String, val text: String)
-data class ChatRequest(val message: String, val history: List<HistoryItem>, val provider: String = "gemini")
+data class ChatRequest(val message: String, val history: List<HistoryItem>, val provider: String = "gemini", val imageBase64: String? = null, val imageMimeType: String? = null)
 data class ChatResponse(val reply: String, val provider: String? = null, val model: String? = null)
 data class AuthCredentials(val email: String, val password: String)
 data class VerifyRequest(val email: String, val token: String, val type: String = "signup")
