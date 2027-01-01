@@ -153,6 +153,7 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
     var settings by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var provider by remember { mutableStateOf(store.getString("ai_provider", "gemini") ?: "gemini") }
 
     fun closeDrawer() { scope.launch { drawerState.close() } }
     fun newChat() {
@@ -229,10 +230,22 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
                 )
             },
             bottomBar = {
-                if (!settings) Row(
-                    Modifier.fillMaxWidth().padding(10.dp).background(Color.White, RoundedCornerShape(22.dp)).padding(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                if (!settings) Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("gemini" to "Gemini", "groq" to "Groq", "openrouter" to "OpenRouter").forEach { (id, label) ->
+                            FilterChip(
+                                selected = provider == id,
+                                onClick = { provider = id; store.edit().putString("ai_provider", id).apply() },
+                                label = { Text(label, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(22.dp)).padding(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                     OutlinedTextField(prompt, { prompt = it }, Modifier.weight(1f), placeholder = { Text("Ask anything…") }, maxLines = 4)
                     IconButton(
                         enabled = prompt.isNotBlank() && !busy,
@@ -245,7 +258,7 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
                                 try {
                                     val response = OrbiaApiClient.service.sendMessage(
                                         "Bearer $token",
-                                        ChatRequest(question, old.map { HistoryItem(if (it.user) "user" else "assistant", it.text) })
+                                        ChatRequest(question, old.map { HistoryItem(if (it.user) "user" else "assistant", it.text) }, provider)
                                     )
                                     lines = lines + ChatLine(false, response.reply)
                                 } catch (_: Exception) { error = "Unable to reach Orbia. Check your connection and API setup." }
@@ -254,6 +267,7 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
                         },
                         modifier = Modifier.size(45.dp).background(Red, CircleShape)
                     ) { Icon(Icons.Outlined.Send, null, tint = Color.White) }
+                    }
                 }
             }
         ) { padding ->
