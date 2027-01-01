@@ -11,6 +11,7 @@ data class ChatRequest(val message: String, val history: List<HistoryItem>, val 
 data class ChatResponse(val reply: String, val provider: String? = null, val model: String? = null)
 data class AuthCredentials(val email: String, val password: String)
 data class VerifyRequest(val email: String, val token: String, val type: String = "signup")
+data class VerifyLinkRequest(val token_hash: String, val type: String = "recovery")
 data class AuthResponse(
     val access_token: String? = null,
     val refresh_token: String? = null,
@@ -41,6 +42,7 @@ interface OrbiaApi {
     @POST("auth/v1/token?grant_type=password") suspend fun signIn(@Body body: AuthCredentials): AuthResponse
     @POST("auth/v1/token?grant_type=refresh_token") suspend fun refresh(@Body body: RefreshRequest): AuthResponse
     @POST("auth/v1/verify") suspend fun verify(@Body body: VerifyRequest): AuthResponse
+    @POST("auth/v1/verify") suspend fun verifyLink(@Body body: VerifyLinkRequest): AuthResponse
     @POST("auth/v1/recover") suspend fun recover(@Query("redirect_to") redirectTo: String, @Body body: Map<String, String>)
     @PUT("auth/v1/user") suspend fun updatePassword(@Header("Authorization") bearer: String, @Body body: PasswordUpdate): AuthUser
     @POST("auth/v1/logout") suspend fun signOut(@Header("Authorization") bearer: String)
