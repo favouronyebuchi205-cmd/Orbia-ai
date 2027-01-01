@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
                         .putString("email", response.user?.email ?: store.getString("email", ""))
                         .putString("user_id", response.user?.id ?: store.getString("user_id", "")).apply()
                 },
-                clearSession = { store.edit().clear().apply() }
+                clearSession = { store.edit().remove("access").remove("refresh").remove("expires_at").remove("email").remove("user_id").apply() }
             )
         }
     }
@@ -206,6 +206,20 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
     var cloudConversationId by remember { mutableStateOf<String?>(null) }
     val userId = store.getString("user_id", null)
 
+    LaunchedEffect(token) {
+        try {
+            val rows = OrbiaApiClient.service.getConversations("Bearer $token")
+            recent = rows.mapNotNull { conversation ->
+                val id = conversation.id ?: return@mapNotNull null
+                val messages = OrbiaApiClient.service.getMessages("Bearer $token", conversationFilter = "eq.$id")
+                SavedChat(conversation.title, messages.map { ChatLine(it.role == "user", it.content) }, id)
+            }
+            store.edit().putString("recent_chats", Gson().toJson(recent)).apply()
+        } catch (_: Exception) {
+            error = "Could not sync your conversations. Pull down or reopen the app to retry."
+        }
+    }
+
     fun closeDrawer() { scope.launch { drawerState.close() } }
     fun newChat() {
         cloudConversationId = null
@@ -240,7 +254,7 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
                 recent.forEach { item ->
                     NavigationDrawerItem(
                         label = { Text(item.title, maxLines = 1) }, selected = false,
-                        onClick = { lines = item.lines; settings = false; error = ""; closeDrawer() },
+                        onClick = { lines = item.lines; cloudConversationId = item.id; settings = false; error = ""; closeDrawer() },
                         icon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
                         modifier = Modifier.padding(horizontal = 10.dp)
                     )
