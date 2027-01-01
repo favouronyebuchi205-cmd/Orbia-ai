@@ -25,12 +25,20 @@ import androidx.compose.ui.unit.sp
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.orbia.ai.data.*
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.launch
 
 private val Red = Color(0xFFD71928)
 private val Ink = Color(0xFF171717)
 private val Muted = Color(0xFF858585)
 private data class ChatLine(val user: Boolean, val text: String)
+private data class SavedChat(val title: String, val lines: List<ChatLine>)
+private fun loadRecentChats(store: SharedPreferences): List<SavedChat> = try {
+    val json = store.getString("recent_chats", "[]") ?: "[]"
+    val type = object : TypeToken<List<SavedChat>>() {}.type
+    Gson().fromJson<List<SavedChat>>(json, type) ?: emptyList()
+} catch (_: Exception) { emptyList() }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -141,7 +149,7 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
     val scope = rememberCoroutineScope()
     var prompt by remember { mutableStateOf("") }
     var lines by remember { mutableStateOf(listOf<ChatLine>()) }
-    var recent by remember { mutableStateOf(listOf<Pair<String, List<ChatLine>>>()) }
+    var recent by remember { mutableStateOf(loadRecentChats(store)) }
     var settings by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -150,7 +158,7 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
     fun newChat() {
         if (lines.isNotEmpty()) {
             val title = (lines.firstOrNull { it.user }?.text ?: "Conversation").take(48)
-            recent = listOf(title to lines) + recent.filterNot { it.first == title }
+            recent = (listOf(SavedChat(title, lines)) + recent.filterNot { it.title == title }).take(30)\n            store.edit().putString("recent_chats", Gson().toJson(recent)).apply()
         }
         lines = emptyList()
         prompt = ""
@@ -177,8 +185,8 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
                 if (recent.isEmpty()) Text("Your recent chats appear here.", Modifier.padding(20.dp), color = Muted, fontSize = 13.sp)
                 recent.forEach { item ->
                     NavigationDrawerItem(
-                        label = { Text(item.first, maxLines = 1) }, selected = false,
-                        onClick = { lines = item.second; settings = false; error = ""; closeDrawer() },
+                        label = { Text(item.title, maxLines = 1) }, selected = false,
+                        onClick = { lines = item.lines; settings = false; error = ""; closeDrawer() },
                         icon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
                         modifier = Modifier.padding(horizontal = 10.dp)
                     )
