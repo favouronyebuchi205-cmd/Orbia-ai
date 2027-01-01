@@ -1,11 +1,19 @@
 package com.orbia.ai
 
+import android.Manifest
 import android.content.SharedPreferences
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,6 +26,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -30,6 +39,7 @@ import com.orbia.ai.data.*
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 private val Red = Color(0xFFD71928)
 private val Ink = Color(0xFF171717)
@@ -289,6 +299,7 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferences, onSignOut: () -> Unit) {
+    val context = LocalContext.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var prompt by remember { mutableStateOf("") }
@@ -300,6 +311,52 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
     var provider by remember { mutableStateOf(store.getString("ai_provider", "gemini") ?: "gemini") }
     var cloudConversationId by remember { mutableStateOf<String?>(null) }
     val userId = store.getString("user_id", null)
+    var attachedImageBase64 by remember { mutableStateOf<String?>(null) }
+    var attachedImageMime by remember { mutableStateOf<String?>(null) }
+    var listening by remember { mutableStateOf(false) }
+    val speakerInitReady = remember { mutableStateOf(false) }
+    val speaker = remember { TextToSpeech(context) { status -> speakerInitReady.value = status == TextToSpeech.SUCCESS } }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Unable to read selected image.")
+                if (bytes.size > 6 * 1024 * 1024) error("Choose an image smaller than 6 MB.")
+                attachedImageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                attachedImageMime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                error = ""
+            } catch (e: Exception) { error = e.message ?: "Could not attach this image." }
+        }
+    }
+    val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            try {
+                val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+                recognizer.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) { listening = true }
+                    override fun onBeginningOfSpeech() { listening = true }
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() { listening = false }
+                    override fun onError(errorCode: Int) { listening = false; error = "Voice input stopped. Please try again."; recognizer.destroy() }
+                    override fun onResults(results: Bundle?) {
+                        listening = false
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!spoken.isNullOrBlank()) prompt = (prompt + " " + spoken).trim()
+                        recognizer.destroy()
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                })
+            } catch (_: Exception) { listening = false; error = "Speech recognition is unavailable on this device." }
+        } else error = "Allow microphone access to use voice input."
+    }
+    DisposableEffect(Unit) { onDispose { speaker.stop(); speaker.shutdown() } }
 
     LaunchedEffect(token) {
         try {
@@ -325,6 +382,8 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
         }
         lines = emptyList()
         prompt = ""
+        attachedImageBase64 = null
+        attachedImageMime = null
         error = ""
         settings = false
         closeDrawer()
@@ -403,11 +462,23 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
                             )
                         }
                     }
+                    if (attachedImageBase64 != null) {
+                        Row(Modifier.fillMaxWidth().padding(bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Image attached · ready for your question", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { attachedImageBase64 = null; attachedImageMime = null }) { Text("Remove", color = Red) }
+                        }
+                    }
                     Row(
                         Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(22.dp)).padding(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                    OutlinedTextField(prompt, { prompt = it }, Modifier.weight(1f), placeholder = { Text("Ask anything…") }, maxLines = 4)
+                    IconButton(onClick = { imagePicker.launch("image/*") }, enabled = !busy) {
+                        Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = "Attach image", tint = Red)
+                    }
+                    IconButton(onClick = { microphonePermission.launch(Manifest.permission.RECORD_AUDIO) }, enabled = !busy) {
+                        Icon(if (listening) Icons.Outlined.Stop else Icons.Outlined.Mic, contentDescription = "Speak to Orbia", tint = if (listening) Red else Muted)
+                    }
+                    OutlinedTextField(prompt, { prompt = it }, Modifier.weight(1f), placeholder = { Text("Ask Orbia…") }, maxLines = 4)
                     IconButton(
                         enabled = prompt.isNotBlank() && !busy,
                         onClick = {
@@ -432,9 +503,11 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
                                     }
                                     val response = OrbiaApiClient.service.sendMessage(
                                         "Bearer $token",
-                                        ChatRequest(question, old.map { HistoryItem(if (it.user) "user" else "assistant", it.text) }, provider)
+                                        ChatRequest(question, old.map { HistoryItem(if (it.user) "user" else "assistant", it.text) }, provider, attachedImageBase64, attachedImageMime)
                                     )
                                     lines = lines + ChatLine(false, response.reply)
+                                    if (speakerInitReady.value) speaker.speak(response.reply, TextToSpeech.QUEUE_FLUSH, null, "orbia-answer")
+                                    attachedImageBase64 = null; attachedImageMime = null
                                     if (activeConversation != null && !userId.isNullOrBlank()) {
                                         OrbiaApiClient.service.insertMessages("Bearer $token", body = listOf(
                                             MessageDto(conversation_id = activeConversation, user_id = userId, role = "assistant", content = response.reply)
@@ -463,7 +536,7 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
                     Text("Hi there,", color = Ink)
                     Text("What would you like to explore today?", fontSize = 29.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, color = Ink)
                     Spacer(Modifier.height(22.dp))
-                    Text("Ask a question and get a clear, helpful answer.", color = Muted)
+                    Text("Ask by typing, speaking, or sharing an image.", color = Muted)
                     Spacer(Modifier.height(16.dp))
                     listOf("Explain something to me", "Help me with homework", "Write a professional message").forEach {
                         AssistChip(onClick = { prompt = it }, label = { Text(it) })
