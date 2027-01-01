@@ -46,7 +46,8 @@ Deno.serve(async (req: Request) => {
       const key = Deno.env.get("GEMINI_API_KEY");
       if (!key) return json({ error: "Gemini is not configured. Add GEMINI_API_KEY to Supabase secrets." }, 503);
       model = Deno.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
-      const userParts = [{ text: message }, ...(imageBase64 ? [{ inline_data: { mime_type: imageMimeType, data: imageBase64 } }] : [])];\n      const contents = [...history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })), { role: "user", parts: userParts }];
+      const userParts = [{ text: message }, ...(imageBase64 ? [{ inline_data: { mime_type: imageMimeType, data: imageBase64 } }] : [])];
+      const contents = [...history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })), { role: "user", parts: userParts }];
       upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig: { temperature: 0.7, maxOutputTokens: 1600 } }),
