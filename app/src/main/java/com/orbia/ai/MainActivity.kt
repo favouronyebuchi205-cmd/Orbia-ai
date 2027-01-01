@@ -1,6 +1,8 @@
 package com.orbia.ai
 
 import android.content.SharedPreferences
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -41,8 +43,11 @@ private fun loadRecentChats(store: SharedPreferences): List<SavedChat> = try {
 } catch (_: Exception) { emptyList() }
 
 class MainActivity : ComponentActivity() {
+    private var pendingAuthLink by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingAuthLink = intent?.dataString
         val key = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         val store = EncryptedSharedPreferences.create(
             this, "orbia_session", key,
@@ -60,14 +65,22 @@ class MainActivity : ComponentActivity() {
                         .putString("email", response.user?.email ?: store.getString("email", ""))
                         .putString("user_id", response.user?.id ?: store.getString("user_id", "")).apply()
                 },
-                clearSession = { store.edit().remove("access").remove("refresh").remove("expires_at").remove("email").remove("user_id").apply() }
+                clearSession = { store.edit().remove("access").remove("refresh").remove("expires_at").remove("email").remove("user_id").apply() },
+                deepLink = pendingAuthLink,
+                clearDeepLink = { pendingAuthLink = null }
             )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingAuthLink = intent.dataString
     }
 }
 
 @Composable
-private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (AuthResponse) -> Unit, clearSession: () -> Unit) {
+private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (AuthResponse) -> Unit, clearSession: () -> Unit, deepLink: String?, clearDeepLink: () -> Unit) {
     var token by remember { mutableStateOf(initial) }
     var email by remember { mutableStateOf(store.getString("email", "") ?: "") }
     var password by remember { mutableStateOf("") }
@@ -76,9 +89,41 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
     var verify by remember { mutableStateOf(false) }
     var recovery by remember { mutableStateOf(false) }
     var newPassword by remember { mutableStateOf("") }
+    var recoveryAccessToken by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+
+
+    LaunchedEffect(deepLink) {
+        val incoming = deepLink
+        if (!incoming.isNullOrBlank()) {
+            try {
+                val uri = Uri.parse(incoming)
+                val fragmentParams = Uri.parse("https://orbia.invalid/?${uri.fragment.orEmpty()}")
+                val access = fragmentParams.getQueryParameter("access_token")
+                    ?: uri.getQueryParameter("access_token")
+                val linkType = fragmentParams.getQueryParameter("type")
+                    ?: uri.getQueryParameter("type")
+                val errorDescription = fragmentParams.getQueryParameter("error_description")
+                    ?: uri.getQueryParameter("error_description")
+                if (!errorDescription.isNullOrBlank()) {
+                    message = errorDescription.replace('+', ' ')
+                } else if (linkType == "recovery" && !access.isNullOrBlank()) {
+                    recoveryAccessToken = access
+                    token = null
+                    newPassword = ""
+                    message = "Email verified. Choose a new password."
+                } else {
+                    message = "This password-reset link is invalid or has expired. Request a new one."
+                }
+            } catch (_: Exception) {
+                message = "Could not open the password-reset link. Request a new one."
+            } finally {
+                clearDeepLink()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         val refresh = store.getString("refresh", null)
@@ -96,7 +141,47 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
         }
     }
 
-    if (token.isNullOrBlank()) {
+    if (!recoveryAccessToken.isNullOrBlank()) {
+        Column(
+            Modifier.fillMaxSize().background(Color(0xFFF8F8F8)).padding(24.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(Modifier.size(52.dp).background(Red, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+                Text("✳", color = Color.White, fontSize = 30.sp)
+            }
+            Spacer(Modifier.height(24.dp))
+            Text("Create a new password", fontSize = 29.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text("Your email has been verified. Choose a new password for Orbia AI.", color = Muted)
+            Spacer(Modifier.height(22.dp))
+            OutlinedTextField(newPassword, { newPassword = it }, Modifier.fillMaxWidth(), label = { Text("New password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+            if (message.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(message, color = Red, fontSize = 12.sp) }
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = { scope.launch {
+                    busy = true
+                    message = ""
+                    try {
+                        val resetBearer = "Bearer ${recoveryAccessToken!!}"
+                        OrbiaApiClient.service.updatePassword(resetBearer, PasswordUpdate(newPassword))
+                        try { OrbiaApiClient.service.signOut(resetBearer) } catch (_: Exception) { }
+                        recoveryAccessToken = null
+                        newPassword = ""
+                        clearSession()
+                        token = null
+                        message = "Your password has been changed. Sign in with your new password."
+                    } catch (e: Exception) {
+                        message = e.message?.take(180) ?: "Unable to update password. Request a new reset link."
+                    } finally { busy = false }
+                } },
+                Modifier.fillMaxWidth().height(50.dp),
+                enabled = !busy && newPassword.length >= 6,
+                colors = ButtonDefaults.buttonColors(containerColor = Red)
+            ) {
+                if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White)
+                else Text("Save new password")
+            }
+        }
+    } else if (token.isNullOrBlank()) {
         Column(
             Modifier.fillMaxSize().background(Color(0xFFF8F8F8)).padding(24.dp),
             verticalArrangement = Arrangement.Center
@@ -169,10 +254,10 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
                     scope.launch {
                         busy = true
                         try {
-                            OrbiaApiClient.service.recover(mapOf("email" to email.trim()))
-                            verify = true
-                            recovery = true
-                            message = "Enter the recovery code sent to your email, then choose a new password."
+                            OrbiaApiClient.service.recover("orbiaai://auth/reset", mapOf("email" to email.trim()))
+                            verify = false
+                            recovery = false
+                            message = "Password-reset link sent. Open the email and tap Reset password to return here."
                         } catch (_: Exception) { message = "Unable to request reset." }
                         finally { busy = false }
                     }
