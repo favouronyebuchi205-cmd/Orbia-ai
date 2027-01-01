@@ -158,7 +158,8 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
     fun newChat() {
         if (lines.isNotEmpty()) {
             val title = (lines.firstOrNull { it.user }?.text ?: "Conversation").take(48)
-            recent = (listOf(SavedChat(title, lines)) + recent.filterNot { it.title == title }).take(30)\n            store.edit().putString("recent_chats", Gson().toJson(recent)).apply()
+            recent = (listOf(SavedChat(title, lines)) + recent.filterNot { it.title == title }).take(30)
+            store.edit().putString("recent_chats", Gson().toJson(recent)).apply()
         }
         lines = emptyList()
         prompt = ""
