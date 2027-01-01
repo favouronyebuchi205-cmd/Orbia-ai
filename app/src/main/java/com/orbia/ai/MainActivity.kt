@@ -308,6 +308,19 @@ private fun OrbiaChat(token: String, accountEmail: String, store: SharedPreferen
                             prompt = ""; busy = true; error = ""
                             scope.launch {
                                 try {
+                                    if (cloudConversationId == null && !userId.isNullOrBlank()) {
+                                        val created = OrbiaApiClient.service.createConversation(
+                                            "Bearer $token",
+                                            body = ConversationDto(user_id = userId, title = question.take(80))
+                                        )
+                                        cloudConversationId = created.firstOrNull()?.id
+                                    }
+                                    val activeConversation = cloudConversationId
+                                    if (activeConversation != null && !userId.isNullOrBlank()) {
+                                        OrbiaApiClient.service.insertMessages("Bearer $token", body = listOf(
+                                            MessageDto(conversation_id = activeConversation, user_id = userId, role = "user", content = question)
+                                        ))
+                                    }
                                     val response = OrbiaApiClient.service.sendMessage(
                                         "Bearer $token",
                                         ChatRequest(question, old.map { HistoryItem(if (it.user) "user" else "assistant", it.text) }, provider)
