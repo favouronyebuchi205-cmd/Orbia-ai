@@ -103,6 +103,8 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
                 val fragmentParams = Uri.parse("https://orbia.invalid/?${uri.fragment.orEmpty()}")
                 val access = fragmentParams.getQueryParameter("access_token")
                     ?: uri.getQueryParameter("access_token")
+                val tokenHash = uri.getQueryParameter("token_hash")
+                    ?: fragmentParams.getQueryParameter("token_hash")
                 val linkType = fragmentParams.getQueryParameter("type")
                     ?: uri.getQueryParameter("type")
                 val errorDescription = fragmentParams.getQueryParameter("error_description")
@@ -111,6 +113,14 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
                     message = errorDescription.replace('+', ' ')
                 } else if (linkType == "recovery" && !access.isNullOrBlank()) {
                     recoveryAccessToken = access
+                    token = null
+                    newPassword = ""
+                    message = "Email verified. Choose a new password."
+                } else if (linkType == "recovery" && !tokenHash.isNullOrBlank()) {
+                    val verified = OrbiaApiClient.service.verifyLink(VerifyLinkRequest(tokenHash))
+                    val verifiedAccess = verified.access_token
+                        ?: error("Supabase verified the link but did not return a recovery session.")
+                    recoveryAccessToken = verifiedAccess
                     token = null
                     newPassword = ""
                     message = "Email verified. Choose a new password."
