@@ -96,7 +96,12 @@ interface OrbiaApi {
 
 object OrbiaApiClient {
     val service: OrbiaApi by lazy {
-        val client = OkHttpClient.Builder().build()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder()
+                .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                .header("Content-Type", "application/json")
+                .build())
+        }.build()
         Retrofit.Builder().baseUrl(BuildConfig.ORBIA_API_BASE_URL.trimEnd('/') + "/")
             .client(client)
             .addConverterFactory(GsonConverterFactory.create())
