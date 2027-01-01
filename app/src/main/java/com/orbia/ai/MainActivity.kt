@@ -53,23 +53,29 @@ class MainActivity : ComponentActivity() {
             OrbiaRoot(
                 initial = store.getString("access", null),
                 store = store,
-                saveToken = { value ->
-                    if (value == null) store.edit().remove("access").apply()
-                    else store.edit().putString("access", value).apply()
-                }
+                saveSession = { response ->
+                    store.edit().putString("access", response.access_token)
+                        .putString("refresh", response.refresh_token)
+                        .putLong("expires_at", System.currentTimeMillis() + (response.expires_in ?: 3600L) * 1000L)
+                        .putString("email", response.user?.email ?: store.getString("email", ""))
+                        .putString("user_id", response.user?.id ?: store.getString("user_id", "")).apply()
+                },
+                clearSession = { store.edit().clear().apply() }
             )
         }
     }
 }
 
 @Composable
-private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveToken: (String?) -> Unit) {
+private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (AuthResponse) -> Unit, clearSession: () -> Unit) {
     var token by remember { mutableStateOf(initial) }
-    var email by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf(store.getString("email", "") ?: "") }
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("signin") }
     var verify by remember { mutableStateOf(false) }
+    var recovery by remember { mutableStateOf(false) }
+    var newPassword by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -98,9 +104,21 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveToken: (St
                     busy = true; message = ""
                     try {
                         if (verify) {
-                            val response = OrbiaApiClient.service.verify(VerifyRequest(email.trim(), code.trim()))
-                            token = response.access_token ?: error("Email verified. Please sign in.")
-                            token?.let(saveToken)
+                            val response = OrbiaApiClient.service.verify(VerifyRequest(email.trim(), code.trim(), if (recovery) "recovery" else "signup"))
+                            if (recovery) {
+                                val resetToken = response.access_token ?: error("Recovery verification did not create a session.")
+                                if (newPassword.length < 6) error("New password must contain at least 6 characters.")
+                                OrbiaApiClient.service.updatePassword("Bearer $resetToken", PasswordUpdate(newPassword))
+                                token = null
+                                clearSession()
+                                verify = false
+                                recovery = false
+                                mode = "signin"
+                                message = "Password updated. Sign in with your new password."
+                            } else {
+                                token = response.access_token ?: error("Email verified. Please sign in.")
+                                saveSession(response)
+                            }
                         } else if (mode == "signup") {
                             OrbiaApiClient.service.signUp(AuthCredentials(email.trim(), password))
                             verify = true
@@ -108,7 +126,7 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveToken: (St
                         } else {
                             val response = OrbiaApiClient.service.signIn(AuthCredentials(email.trim(), password))
                             token = response.access_token ?: error("No session returned.")
-                            token?.let(saveToken)
+                            saveSession(response)
                         }
                     } catch (e: Exception) {
                         message = e.message?.take(180) ?: "Please check your details and try again."
@@ -130,7 +148,9 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveToken: (St
                         busy = true
                         try {
                             OrbiaApiClient.service.recover(mapOf("email" to email.trim()))
-                            message = "If the account exists, a reset email has been sent."
+                            verify = true
+                            recovery = true
+                            message = "Enter the recovery code sent to your email, then choose a new password."
                         } catch (_: Exception) { message = "Unable to request reset." }
                         finally { busy = false }
                     }
@@ -138,7 +158,14 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveToken: (St
             }
         }
     } else {
-        OrbiaChat(token!!, email, store, onSignOut = { token = null; saveToken(null) })
+        OrbiaChat(token!!, email, store, onSignOut = {
+            val active = token!!
+            scope.launch {
+                try { OrbiaApiClient.service.signOut("Bearer $active") } catch (_: Exception) { }
+                token = null
+                clearSession()
+            }
+        })
     }
 }
 
