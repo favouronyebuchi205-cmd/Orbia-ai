@@ -1,0 +1,12 @@
+{
+  "name": "orbia-ai-mobile-suite",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Orbia AI mobile assistant and private local development studio",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check": "npm run typecheck"
+  },
+  "engines": { "node": ">=20.19.0" }
+}
