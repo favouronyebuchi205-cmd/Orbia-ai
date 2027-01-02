@@ -100,7 +100,8 @@ private fun OrbiaRoot(initial: String?, store: SharedPreferences, saveSession: (
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("signin") }
-    var showWelcome by remember { mutableStateOf(true) }\n    var onboardingVisible by remember { mutableStateOf(false) }
+    var showWelcome by remember { mutableStateOf(true) }
+    var onboardingVisible by remember { mutableStateOf(false) }
     var onboardingDraft by remember { mutableStateOf(OnboardingDraft()) }
     var verify by remember { mutableStateOf(false) }
     var recovery by remember { mutableStateOf(false) }

@@ -1,0 +1,17 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'expo.modules.sabiscreencapture'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.sabiscreencapture"
+  defaultConfig {
+    versionName "0.1.0"
+  }
+}
+
+dependencies {
+  implementation("com.google.mlkit:text-recognition:16.0.1")
+  implementation("androidx.core:core-ktx:1.15.0")
+}
