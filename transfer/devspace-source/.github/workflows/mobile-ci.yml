@@ -1,0 +1,146 @@
+name: SABI AI feature validation
+
+on:
+  push:
+    branches: [main, mobile-first-sabi]
+    paths:
+      - "apps/mobile/**"
+      - "packages/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/mobile-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/mobile/**"
+      - "packages/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/mobile-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: sabi-feature-validation-v3-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  feature-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.13.0"
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Validate native config plugins and app config
+        run: |
+          node --check apps/mobile/modules/sabi-screen-capture/app.plugin.js
+          node --check apps/mobile/modules/sabi-ios-capture/app.plugin.js
+          node --check apps/mobile/modules/sabi-android-voice/app.plugin.js
+          node -e "JSON.parse(require('fs').readFileSync('apps/mobile/app.json', 'utf8'))"
+      - name: TypeScript check
+        run: npm run typecheck
+      - name: Workspace checks
+        run: npm run check
+
+  ios-native-project-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.13.0"
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Generate iOS native project (no compile)
+        run: npm exec --workspace @sabi/mobile -- expo prebuild --platform ios --no-install
+      - name: Verify ReplayKit extension target and files
+        run: |
+          PROJECT=$(find apps/mobile/ios -name project.pbxproj -print -quit)
+          test -n "$PROJECT"
+          grep -q "SabiScreenBroadcast" "$PROJECT"
+          grep -q "SabiOpenAssistantIntent" apps/mobile/modules/sabi-ios-assistant/ios/SabiIOSAssistantModule.swift
+          grep -q "onAudioInterruption" apps/mobile/modules/sabi-ios-assistant/ios/SabiIOSAssistantModule.swift
+          test -f apps/mobile/ios/SabiScreenBroadcast/SampleHandler.swift
+          test -f apps/mobile/ios/SabiScreenBroadcast/Info.plist
+          test -f apps/mobile/ios/SabiScreenBroadcast/SabiScreenBroadcast.entitlements
+          grep -q "SabiStartVoiceIntent" apps/mobile/modules/sabi-ios-assistant/ios/SabiIOSAssistantModule.swift
+          grep -q "sabi://voice" apps/mobile/modules/sabi-ios-assistant/ios/SabiIOSAssistantModule.swift
+          grep -q '"scheme": "sabi"' apps/mobile/app.json
+          python -c "import plistlib; plistlib.load(open('apps/mobile/ios/SabiScreenBroadcast/Info.plist', 'rb')); plistlib.load(open('apps/mobile/ios/SabiScreenBroadcast/SabiScreenBroadcast.entitlements', 'rb'))"
+
+  ios-simulator-build:
+    needs: feature-validation
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.13.0"
+      - name: Install dependencies and generate iOS project
+        run: |
+          npm install --no-audit --no-fund
+          npm exec --workspace @sabi/mobile -- expo prebuild --platform ios
+      - name: Build iOS app for simulator
+        run: |
+          WORKSPACE=$(find apps/mobile/ios -maxdepth 2 -name "*.xcworkspace" -print -quit)
+          test -n "$WORKSPACE"
+          xcodebuild -list -workspace "$WORKSPACE"
+          SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" | awk '/Schemes:/ {getline; gsub(/^[[:space:]]+/, ""); print; exit}')
+          test -n "$SCHEME"
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+      - name: Build ReplayKit broadcast extension for simulator
+        run: |
+          PROJECT=$(find apps/mobile/ios -maxdepth 2 -name "*.xcodeproj" -print -quit)
+          test -n "$PROJECT"
+          xcodebuild -project "$PROJECT" -target "SabiScreenBroadcast" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+
+  android-release-build:
+    needs: feature-validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.13.0"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort | tail -n 1); fi
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Generate Android native project
+        run: npm exec --workspace @sabi/mobile -- expo prebuild --platform android --no-install
+      - name: Verify opt-in microphone foreground service manifest
+        run: |
+          MANIFEST=apps/mobile/android/app/src/main/AndroidManifest.xml
+          grep -q "SabiVoiceWakeService" "$MANIFEST"
+          grep -q "FOREGROUND_SERVICE_MICROPHONE" "$MANIFEST"
+          grep -q "android.permission.RECORD_AUDIO" "$MANIFEST"
+          grep -q 'android:foregroundServiceType="microphone"' "$MANIFEST"
+      - name: Build standalone release APK (embeds the JavaScript bundle)
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --no-daemon
+      - name: Verify release APK contains the embedded React Native bundle
+        working-directory: apps/mobile/android
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          unzip -l "$APK" | grep -E 'assets/index.android.bundle'
+      - name: Upload standalone release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sabi-ai-android-release
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
