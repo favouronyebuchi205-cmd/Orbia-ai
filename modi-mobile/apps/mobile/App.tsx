@@ -1,425 +1,89 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Alert, AppState, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
-import { StatusBar } from "expo-status-bar";
-import { LocalSandbox, SandboxFile } from "../../packages/sandbox/src";
-import { ChatMessage } from "../../packages/shared/src";
-import OfflineAISection from "./src/ai/OfflineAISection";
-import "./src/ai/backgroundVoiceTask";
-import AssistantControlCenter from "./src/control/AssistantControlCenter";
-import FileExplorerPanel from "./src/control/FileExplorerPanel";
+import { Alert, KeyboardAvoidingView, Platform, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import * as Speech from "expo-speech";
+import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 
-const STORAGE_KEY = "orbia.workspace.v1";
-const CHAT_KEY = "orbia.chat-history.v1";
-const MEMORY_KEY = "orbia.local-memory.v1";
-
-const starterFiles: SandboxFile[] = [
-  { path: "README.md", content: "# My Orbia Studio\\n\\nThis is your private local workspace. Start by editing this file.", updatedAt: Date.now() },
-  { path: "index.html", content: "<!doctype html>\\n<html>\\n  <head><title>My project</title></head>\\n  <body><h1>Hello Orbia Studio</h1></body>\\n</html>", updatedAt: Date.now() }
-];
+type Message = { id: string; role: "user" | "assistant"; content: string };
+const HISTORY_KEY = "orbia.chat-history.v2";
+const RED = "#F0182D";
+const BG = "#08090B";
+const PANEL = "#141619";
 
 export default function App() {
-  const [workspace, setWorkspace] = useState(() => new LocalSandbox(starterFiles));
-  const [files, setFiles] = useState<SandboxFile[]>(() => workspace.list());
-  const [hydrated, setHydrated] = useState(false);
-  const [selectedPath, setSelectedPath] = useState("README.md");
-  const [draft, setDraft] = useState(starterFiles[0].content);
-  const [notice, setNotice] = useState("Loading your local workspace...");
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [chatDraft, setChatDraft] = useState("");
-  const [memories, setMemories] = useState<string[]>([]);
-  const [memoryDraft, setMemoryDraft] = useState("");
-  const [newFilePath, setNewFilePath] = useState("");
-  const [renamePath, setRenamePath] = useState("");
-  const [agentMode, setAgentMode] = useState("general");
-  const [screenContext, setScreenContext] = useState("");
-  const [activeTab, setActiveTab] = useState<"assistant" | "studio" | "controls" | "settings">("assistant");
-  const [responseStyle, setResponseStyle] = useState("Balanced");
-  const [answerLength, setAnswerLength] = useState("Standard");
-  const handleModeChange = useCallback((mode: string) => setAgentMode(mode), []);
-  const applyDevelopmentProposal = useCallback((path: string, content: string) => {
-    const updated = workspace.write(path, content);
-    setFiles(workspace.list());
-    setSelectedPath(updated.path);
-    setDraft(updated.content);
-    setNotice("Approved proposal applied to " + path + ".");
-  }, [workspace]);
+  const [screen, setScreen] = useState<"home" | "chat" | "voice">("home");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [draft, setDraft] = useState("");
+  const [listening, setListening] = useState(false);
+  const [transcript, setTranscript] = useState("");
+  const [speaking, setSpeaking] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    const restore = async () => {
-      try {
-        const [saved, savedChats, savedMemories] = await Promise.all([AsyncStorage.getItem(STORAGE_KEY), AsyncStorage.getItem(CHAT_KEY), AsyncStorage.getItem(MEMORY_KEY)]);
-        if (!active) return;
-        if (savedChats) {
-          const parsedChats: unknown = JSON.parse(savedChats);
-          if (Array.isArray(parsedChats)) setMessages(parsedChats as ChatMessage[]);
-        }
-        if (savedMemories) {
-          const parsedMemories: unknown = JSON.parse(savedMemories);
-          if (Array.isArray(parsedMemories) && parsedMemories.every((item) => typeof item === "string")) setMemories(parsedMemories as string[]);
-        }
-        if (saved) {
-          const parsed: unknown = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            const restored = new LocalSandbox(parsed as SandboxFile[]);
-            setWorkspace(restored);
-            const restoredFiles = restored.list();
-            setFiles(restoredFiles);
-            if (restoredFiles.length) {
-              setSelectedPath(restoredFiles[0].path);
-              setDraft(restoredFiles[0].content);
-            }
-            setNotice("Workspace restored from this device.");
-          }
-        } else {
-          setNotice("Workspace is ready. Changes save on this device.");
-        }
-      } catch {
-        if (active) setNotice("Saved workspace could not be read. Your starter workspace is available.");
-      } finally {
-        if (active) setHydrated(true);
-      }
-    };
-    void restore();
-    return () => { active = false; };
-  }, []);
+  useEffect(() => { void AsyncStorage.getItem(HISTORY_KEY).then(v => { if (v) setMessages(JSON.parse(v)); }).catch(() => undefined); }, []);
+  useEffect(() => { void AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(messages)).catch(() => undefined); }, [messages]);
+  useSpeechRecognitionEvent("start", () => setListening(true));
+  useSpeechRecognitionEvent("end", () => setListening(false));
+  useSpeechRecognitionEvent("result", e => {
+    const text = e.results[0]?.transcript ?? "";
+    setTranscript(text);
+    if (e.isFinal) setDraft(text);
+  });
+  useSpeechRecognitionEvent("error", e => { setListening(false); Alert.alert("Voice input", e.message || "Speech recognition is unavailable."); });
 
-  useEffect(() => {
-    if (!hydrated) return;
-    const persist = async () => {
-      try {
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(files));
-        setNotice("Saved on this device.");
-      } catch {
-        setNotice("Could not save to device storage. Check available storage.");
-      }
-    };
-    void persist();
-  }, [files, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    void AsyncStorage.setItem(CHAT_KEY, JSON.stringify(messages)).catch(() => setNotice("Chat history could not be saved."));
-  }, [messages, hydrated]);
-
-  // Refresh the locally persisted conversation when the app returns from a
-  // locked-screen headless voice session.
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") return;
-      void AsyncStorage.getItem(CHAT_KEY).then((saved) => {
-        if (!saved) return;
-        const parsed: unknown = JSON.parse(saved);
-        if (Array.isArray(parsed)) setMessages(parsed as ChatMessage[]);
-      }).catch(() => setNotice("Background voice history could not be refreshed."));
-    });
-    return () => subscription.remove();
-  }, []);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    void AsyncStorage.setItem(MEMORY_KEY, JSON.stringify(memories)).catch(() => setNotice("Local memory could not be saved."));
-  }, [memories, hydrated]);
-
-  const sendMessage = () => {
-    const content = chatDraft.trim();
-    if (!content) return;
-    setMessages((current) => [...current, { id: String(Date.now()) + "-" + current.length, role: "user", content, createdAt: Date.now() }]);
-    setChatDraft("");
+  const startListening = async () => {
+    try {
+      const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      if (!permission.granted) { Alert.alert("Microphone permission", "Allow microphone access to speak to Modi AI."); return; }
+      setTranscript("");
+      ExpoSpeechRecognitionModule.start({ lang: "en-US", interimResults: true, continuous: false, requiresOnDeviceRecognition: false, addsPunctuation: true });
+    } catch { Alert.alert("Voice input unavailable", "Speech recognition could not be started on this device."); }
   };
-
-  const addMemory = () => {
-    const value = memoryDraft.trim();
+  const stopListening = () => { try { ExpoSpeechRecognitionModule.stop(); } catch { setListening(false); } };
+  const send = (text = draft) => {
+    const value = text.trim();
     if (!value) return;
-    setMemories((current) => [...current, value]);
-    setMemoryDraft("");
+    setMessages(items => [...items, { id: String(Date.now()), role: "user", content: value }]);
+    setDraft("");
+    setTranscript("");
+    setScreen("chat");
+    // Online provider integration is connected in the next backend milestone.
   };
-
-  const selectFile = (file: SandboxFile) => {
-    setSelectedPath(file.path);
-    setDraft(file.content);
-    setNotice("Editing " + file.path);
+  const speakLast = () => {
+    const last = [...messages].reverse().find(m => m.role === "assistant");
+    if (!last) { Alert.alert("No reply yet", "Modi AI's spoken replies will be available when online chat is connected."); return; }
+    setSpeaking(true);
+    Speech.speak(last.content, { onDone: () => setSpeaking(false), onStopped: () => setSpeaking(false), onError: () => setSpeaking(false) });
   };
+  const recent = messages.filter(m => m.role === "user").slice(-3).reverse();
 
-  const requestSelectFile = (file: SandboxFile) => {
-    if (file.path === selectedPath || !isDraftDirty) {
-      selectFile(file);
-      return;
-    }
-    Alert.alert("Unsaved changes", "Save your edits before switching files?", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Discard", style: "destructive", onPress: () => selectFile(file) },
-      { text: "Save & switch", onPress: () => {
-        try {
-          workspace.write(selectedPath, draft);
-          setFiles(workspace.list());
-          selectFile(file);
-        } catch (error) {
-          setNotice(error instanceof Error ? error.message : "Could not save the current file.");
-        }
-      } }
-    ]);
-  };
-
-  const saveFile = () => {
-    try {
-      workspace.write(selectedPath, draft);
-      setFiles(workspace.list());
-      setNotice("Saving to this device...");
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not save file.");
-    }
-  };
-
-  const createFile = () => {
-    const path = newFilePath.trim() || ("notes-" + (files.length + 1) + ".md");
-    try {
-      if (workspace.read(path)) throw new Error("A file with that path already exists.");
-      const file = workspace.write(path, path.toLowerCase().endsWith(".html")
-        ? "<!doctype html>\\n<html>\\n<head><meta charset=\\\"utf-8\\\"><meta name=\\\"viewport\\\" content=\\\"width=device-width,initial-scale=1\\\"><title>New page</title></head>\\n<body>\\n  <h1>Hello Orbia Studio</h1>\\n</body>\\n</html>"
-        : path.toLowerCase().endsWith(".js") ? 'console.log("Hello from Orbia Studio");'
-        : "# New file\\n\\nWrite your ideas here.");
-      setFiles(workspace.list());
-      setNewFilePath("");
-      selectFile(file);
-      setNotice("Created " + path + " locally.");
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not create file.");
-    }
-  };
-
-  const renameSelectedFile = () => {
-    if (isDraftDirty) {
-      setNotice("Save or discard your unsaved edits before renaming this file.");
-      return;
-    }
-    const nextPath = renamePath.trim();
-    if (!nextPath || nextPath === selectedPath) { setRenamePath(""); return; }
-    try {
-      const moved = workspace.move(selectedPath, nextPath);
-      if (!moved) throw new Error("The selected file no longer exists.");
-      const updated = workspace.list();
-      setFiles(updated);
-      setSelectedPath(nextPath);
-      setDraft(moved.content);
-      setRenamePath("");
-      setNotice("Renamed file to " + nextPath + ".");
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not rename file.");
-    }
-  };
-
-  const duplicateSelectedFile = () => {
-    if (!selectedPath) return;
-    const current = workspace.read(selectedPath);
-    if (!current) return;
-    const dot = selectedPath.lastIndexOf(".");
-    const nextPath = (dot > 0 ? selectedPath.slice(0, dot) : selectedPath) + "-copy" + (dot > 0 ? selectedPath.slice(dot) : ".txt");
-    try {
-      const copy = workspace.copy(selectedPath, nextPath);
-      if (!copy) throw new Error("The selected file no longer exists.");
-      setFiles(workspace.list());
-      selectFile(copy);
-      setNotice("Duplicated file to " + nextPath + ".");
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not duplicate file.");
-    }
-  };
-
-  const selectedSavedFile = files.find((file) => file.path === selectedPath);
-  const isDraftDirty = !!selectedSavedFile && selectedSavedFile.content !== draft;
-  const discardDraft = () => {
-    if (!selectedSavedFile) return;
-    setDraft(selectedSavedFile.content);
-    setNotice("Unsaved changes discarded.");
-  };
-
-  const deleteFile = () => {
-    if (files.length <= 1) {
-      setNotice("Keep at least one file in your workspace.");
-      return;
-    }
-    const pathToDelete = selectedPath;
-    Alert.alert("Delete file?", "This permanently removes " + pathToDelete + " from this device's workspace.", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => {
-        workspace.remove(pathToDelete);
-        const remaining = workspace.list();
-        setFiles(remaining);
-        selectFile(remaining[0]);
-        setNotice("Deleted " + pathToDelete);
-      } }
-    ]);
-  };
-
-  return (
-    <SafeAreaView style={styles.safe}>
-      <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={styles.header}>
-          <View style={styles.mark}><Text style={styles.markText}>O</Text></View>
-          <View>
-            <Text style={styles.brand}>Orbia AI</Text>
-            <Text style={styles.subtitle}>Your assistant. Your control.</Text>
-          </View>
-          <View style={styles.localBadge}><Text style={styles.localText}>LOCAL-FIRST</Text></View>
-        </View>
-
-        <View style={styles.tabBar}>
-          {([["assistant", "Chat"], ["studio", "Studio"], ["controls", "Tools"], ["settings", "Settings"]] as const).map(([key, label]) => (
-            <TouchableOpacity key={key} onPress={() => setActiveTab(key)} style={[styles.tabButton, activeTab === key && styles.tabButtonActive]}>
-              <Text style={[styles.tabLabel, activeTab === key && styles.tabLabelActive]}>{label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <View style={styles.hero}>
-          <Text style={styles.eyebrow}>ORBIA AI WORKSPACE</Text>
-          <Text style={styles.heading}>Build something useful.</Text>
-          <Text style={styles.body}>Your local project area stores files on this device. You can edit files and run small JavaScript scripts in the restricted Orbia Studio runner; broader project builds and hardened code isolation are still being developed.</Text>
-          <View style={styles.stats}>
-            <View><Text style={styles.statValue}>{files.length}</Text><Text style={styles.statLabel}>FILES</Text></View>
-            <View><Text style={styles.statValue}>5 MB</Text><Text style={styles.statLabel}>PROJECT LIMIT</Text></View>
-            <View><Text style={styles.statValue}>LOCAL</Text><Text style={styles.statLabel}>WORKSPACE</Text></View>
-          </View>
-        </View>
-
-        {activeTab === "studio" ? <>
-        <View style={styles.createRow}>
-          <TextInput value={newFilePath} onChangeText={setNewFilePath} placeholder="New path, e.g. pages/home.html" style={styles.pathInput} autoCapitalize="none" />
-          <TouchableOpacity style={styles.smallButton} onPress={createFile}><Text style={styles.smallButtonText}>+ Create</Text></TouchableOpacity>
-        </View>
-        <FileExplorerPanel files={files} selectedPath={selectedPath} onSelect={requestSelectFile} />
-
-        <View style={styles.editor}>
-          <View style={styles.editorHeader}>
-            <View style={{ flex: 1 }}><Text style={styles.editorTitle}>{selectedPath}</Text><Text style={[styles.editorSub, isDraftDirty && styles.editorDirty]}>{isDraftDirty ? "UNSAVED CHANGES" : "SAVED DRAFT"} · {draft.length} CHARACTERS · {draft.trim() ? draft.trim().split(/\s+/).length : 0} WORDS</Text></View>
-            <View style={styles.actions}>
-              {isDraftDirty ? <TouchableOpacity onPress={discardDraft} style={styles.smallButton}><Text style={styles.smallButtonText}>Discard</Text></TouchableOpacity> : null}
-              <TouchableOpacity onPress={duplicateSelectedFile} style={styles.smallButton}><Text style={styles.smallButtonText}>Copy</Text></TouchableOpacity>
-              <TouchableOpacity onPress={deleteFile} style={styles.deleteButton}><Text style={styles.deleteText}>Delete</Text></TouchableOpacity>
-              <TouchableOpacity onPress={saveFile} style={styles.saveButton}><Text style={styles.saveText}>Save</Text></TouchableOpacity>
-            </View>
-          </View>
-          <View style={styles.renameRow}>
-            <TextInput value={renamePath} onChangeText={setRenamePath} placeholder="Rename / move path…" style={styles.pathInput} autoCapitalize="none" />
-            <TouchableOpacity onPress={renameSelectedFile} style={styles.smallButton}><Text style={styles.smallButtonText}>Rename</Text></TouchableOpacity>
-          </View>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            multiline
-            textAlignVertical="top"
-            autoCapitalize="none"
-            autoCorrect={false}
-            spellCheck={false}
-            style={styles.codeInput}
-          />
-          <Text style={styles.notice}>{notice}</Text>
-        </View>
-
-        <View style={styles.featureCard}>
-          <Text style={styles.section}>LOCAL MEMORY CONTROLS</Text>
-          <Text style={styles.cardDetail}>Add notes for Orbia AI to use when its local model is connected. Notes remain on this device. Remove any note or clear all notes whenever you want.</Text>
-          <TextInput value={memoryDraft} onChangeText={setMemoryDraft} placeholder="Add a memory note..." multiline style={styles.chatInput} />
-          <TouchableOpacity style={styles.saveButton} onPress={addMemory}><Text style={styles.saveText}>+ Add memory</Text></TouchableOpacity>
-          {memories.length === 0 ? <Text style={styles.emptyText}>No local memory notes saved.</Text> : memories.map((memory, index) => (
-            <View key={String(index) + memory} style={styles.memoryRow}>
-              <Text style={styles.memoryText}>{memory}</Text>
-              <TouchableOpacity onPress={() => setMemories((current) => current.filter((_, itemIndex) => itemIndex !== index))}><Text style={styles.deleteText}>Remove</Text></TouchableOpacity>
-            </View>
-          ))}
-          {memories.length > 0 ? <TouchableOpacity onPress={() => setMemories([])} style={styles.clearMemory}><Text style={styles.deleteText}>Clear all local memory</Text></TouchableOpacity> : null}
-        </View>
-
-        </> : null}
-        {activeTab === "assistant" ? <OfflineAISection messages={messages} setMessages={setMessages} memories={memories} agentMode={agentMode} workspaceFiles={files} screenContext={screenContext} /> : null}
-        {activeTab === "controls" ? <AssistantControlCenter files={files} onApplyProposal={applyDevelopmentProposal} onModeChange={handleModeChange} onScreenText={setScreenContext} /> : null}
-        {activeTab === "settings" ? <View style={styles.featureCard}>
-          <Text style={styles.section}>PERSONALIZE ORBIA</Text>
-          <Text style={styles.settingsTitle}>Your response style</Text>
-          <Text style={styles.cardDetail}>Choose how Orbia should shape its replies. These controls are local UI preferences in this build.</Text>
-          <View style={styles.settingsOptions}>{["Concise", "Balanced", "Detailed"].map(value => <TouchableOpacity key={value} onPress={() => setResponseStyle(value)} style={[styles.settingChip, responseStyle === value && styles.settingChipActive]}><Text style={[styles.settingChipText, responseStyle === value && styles.settingChipTextActive]}>{value}</Text></TouchableOpacity>)}</View>
-          <Text style={styles.settingsTitle}>Default answer length</Text>
-          <View style={styles.settingsOptions}>{["Short", "Standard", "Long"].map(value => <TouchableOpacity key={value} onPress={() => setAnswerLength(value)} style={[styles.settingChip, answerLength === value && styles.settingChipActive]}><Text style={[styles.settingChipText, answerLength === value && styles.settingChipTextActive]}>{value}</Text></TouchableOpacity>)}</View>
-          <View style={styles.settingsInfo}><Text style={styles.settingsInfoTitle}>Privacy and storage</Text><Text style={styles.cardDetail}>Workspace, chat history and local memory are stored on this device. Provider credentials belong in Supabase Edge Function secrets, never in the mobile app.</Text></View>
-          <Text style={styles.notice}>Response style: {responseStyle} · Answer length: {answerLength}</Text>
-        </View> : null}
-        <Text style={styles.footer}>ORBIA AI · YOUR SMART AI ASSISTANT</Text>
-      </ScrollView>
-    </SafeAreaView>
-  );
+  return <SafeAreaView style={s.safe}>
+    <StatusBar barStyle="light-content" backgroundColor={BG}/>
+    {screen === "home" ? <ScrollView contentContainerStyle={s.page}>
+      <View style={s.top}><View style={s.brandMark}><Text style={s.brandMarkText}>M</Text></View><View style={{flex:1}}><Text style={s.brand}>MODI AI</Text><Text style={s.muted}>Your AI, ready when you are.</Text></View><TouchableOpacity style={s.circle}><Text style={s.circleText}>⚙</Text></TouchableOpacity></View>
+      <Text style={s.hello}>Hi, there.</Text><Text style={s.headline}>How can I assist you today?</Text>
+      <View style={s.tiles}>
+        <TouchableOpacity style={[s.tile,s.tileWide]} onPress={() => { setMessages([]); setScreen("chat"); }}><Text style={s.tileIcon}>◉</Text><Text style={s.tileTitle}>Start New Chat</Text><Text style={s.tileHint}>Ask anything, explore ideas</Text><Text style={s.arrow}>↗</Text></TouchableOpacity>
+        <TouchableOpacity style={s.tile} onPress={() => setScreen("voice")}><Text style={s.tileIcon}>◖))</Text><Text style={s.tileTitle}>Start Speaking</Text><Text style={s.tileHint}>Talk naturally with Modi</Text><View style={s.redDot}/></TouchableOpacity>
+        <TouchableOpacity style={s.tile} onPress={() => Alert.alert("Image search", "Image questions will be enabled with the online image-upload connection.")}><Text style={s.tileIcon}>▧</Text><Text style={s.tileTitle}>Search by image</Text><Text style={s.tileHint}>Ask about a picture</Text><View style={s.redDot}/></TouchableOpacity>
+      </View>
+      <View style={s.sectionRow}><Text style={s.section}>RECENT SEARCH</Text><TouchableOpacity onPress={() => setScreen("chat")}><Text style={s.seeAll}>See all</Text></TouchableOpacity></View>
+      {recent.length ? recent.map(m => <TouchableOpacity key={m.id} style={s.recent} onPress={() => { setDraft(m.content); setScreen("chat"); }}><Text style={s.recentIcon}>◌</Text><Text numberOfLines={2} style={s.recentText}>{m.content}</Text><Text style={s.chevron}>›</Text></TouchableOpacity>) : ["Can you give me some design ideas for a fashion website?","Can you help me with Python code for web scraping?","I need a landing page. Can you help me?"].map((v,i) => <TouchableOpacity key={i} style={s.recent} onPress={() => { setDraft(v); setScreen("chat"); }}><Text style={s.recentIcon}>◌</Text><Text style={s.recentText}>{v}</Text><Text style={s.chevron}>›</Text></TouchableOpacity>)}
+      <Text style={s.footer}>MODI AI · MADE TO THINK WITH YOU</Text>
+    </ScrollView> : screen === "voice" ? <View style={s.voicePage}>
+      <View style={s.voiceTop}><TouchableOpacity style={s.circle} onPress={() => { stopListening(); Speech.stop(); setScreen("home"); }}><Text style={s.circleText}>×</Text></TouchableOpacity><Text style={s.voiceTitle}>Speaking to Modi AI</Text><TouchableOpacity style={s.circle} onPress={() => Alert.alert("Voice conversation","Speak naturally. Tap the microphone to start or stop listening.")}><Text style={s.circleText}>···</Text></TouchableOpacity></View>
+      <Text style={s.listeningText}>{listening ? "I'm listening..." : speaking ? "Speaking..." : "Go ahead, I'm listening..."}</Text>
+      <View style={s.orbOuter}><View style={s.orbMid}><View style={s.orbCore}/></View></View>
+      <Text style={s.voiceTranscript}>{transcript || "Ask me anything. I'll do my best to help."}</Text>
+      <View style={s.voiceControls}><TouchableOpacity style={s.voiceSide} onPress={() => setScreen("chat")}><Text style={s.controlGlyph}>▤</Text></TouchableOpacity><TouchableOpacity style={[s.mic,{backgroundColor:listening?RED:"#292B30"}]} onPress={listening ? stopListening : startListening}><Text style={s.micGlyph}>{listening ? "■" : "🎙"}</Text></TouchableOpacity><TouchableOpacity style={s.voiceSide} onPress={() => { stopListening(); setScreen("home"); }}><Text style={s.controlGlyph}>×</Text></TouchableOpacity></View>
+      {transcript.trim() ? <TouchableOpacity style={s.sendVoice} onPress={() => send(transcript)}><Text style={s.sendVoiceText}>Send to Modi AI ↗</Text></TouchableOpacity> : null}
+    </View> : <KeyboardAvoidingView style={s.chatPage} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={s.chatTop}><TouchableOpacity style={s.circle} onPress={() => setScreen("home")}><Text style={s.circleText}>‹</Text></TouchableOpacity><Text style={s.voiceTitle}>Modi AI</Text><TouchableOpacity style={s.circle} onPress={() => Alert.alert("New chat","Start a fresh conversation?",[{text:"Cancel"},{text:"New chat",onPress:()=>setMessages([])}])}><Text style={s.circleText}>＋</Text></TouchableOpacity></View>
+      <ScrollView contentContainerStyle={s.chatList}>{messages.length ? messages.map(m => <View key={m.id} style={[s.bubble,m.role==="user"?s.userBubble:s.aiBubble]}><Text style={s.bubbleRole}>{m.role==="user"?"YOU":"MODI AI"}</Text><Text style={s.bubbleText}>{m.content}</Text></View>) : <View style={s.emptyChat}><Text style={s.emptyTitle}>What would you like to explore?</Text><Text style={s.muted}>Ask a question or start a voice conversation.</Text></View>}</ScrollView>
+      <View style={s.composer}><TouchableOpacity style={s.attach} onPress={() => Alert.alert("Image input","Image upload is not connected yet.")}><Text style={s.attachText}>＋</Text></TouchableOpacity><TextInput value={draft} onChangeText={setDraft} placeholder="Message Modi AI..." placeholderTextColor="#777" style={s.input} multiline/><TouchableOpacity style={s.sendButton} onPress={()=>send()}><Text style={s.sendButtonText}>↑</Text></TouchableOpacity><TouchableOpacity style={s.attach} onPress={()=>setScreen("voice")}><Text style={s.attachText}>🎙</Text></TouchableOpacity></View>
+      <TouchableOpacity onPress={speakLast} style={s.speakReply}><Text style={s.speakReplyText}>{speaking?"Speaking…":"Read latest reply aloud"}</Text></TouchableOpacity>
+    </KeyboardAvoidingView>}
+  </SafeAreaView>;
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#090909" },
-  content: { padding: 18, paddingTop: 24, paddingBottom: 40 },
-  tabBar: { flexDirection: "row", gap: 6, backgroundColor: "#141414", padding: 5, borderRadius: 13, borderWidth: 1, borderColor: "#292929", marginBottom: 16 },
-  tabButton: { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 9 },
-  tabButtonActive: { backgroundColor: "#351313" },
-  tabLabel: { color: "#999999", fontSize: 11, fontWeight: "700" },
-  tabLabelActive: { color: "#FF6666" },
-  settingsTitle: { color: "#F1F1F1", fontSize: 13, fontWeight: "700", marginTop: 17, marginBottom: 8 },
-  settingsOptions: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
-  settingChip: { borderRadius: 9, borderWidth: 1, borderColor: "#333333", paddingHorizontal: 12, paddingVertical: 9, backgroundColor: "#101010" },
-  settingChipActive: { borderColor: "#D71920", backgroundColor: "#351313" },
-  settingChipText: { color: "#AAAAAA", fontSize: 11, fontWeight: "600" },
-  settingChipTextActive: { color: "#FF6666" },
-  settingsInfo: { backgroundColor: "#101010", padding: 12, borderRadius: 10, marginTop: 18 },
-  settingsInfoTitle: { color: "#EAEAEA", fontSize: 12, fontWeight: "700" },
-  header: { flexDirection: "row", alignItems: "center", gap: 11, marginBottom: 22 },
-  mark: { width: 42, height: 42, borderRadius: 13, backgroundColor: "#F5F5F5", alignItems: "center", justifyContent: "center" },
-  markText: { color: "#151515", fontSize: 23, fontWeight: "800" },
-  brand: { color: "#F5F5F5", fontSize: 17, fontWeight: "800", letterSpacing: 1 },
-  subtitle: { color: "#A5A5A5", fontSize: 11, marginTop: 2 },
-  localBadge: { marginLeft: "auto", borderRadius: 20, backgroundColor: "#2A1111", paddingHorizontal: 9, paddingVertical: 6 },
-  localText: { color: "#F04444", fontSize: 9, fontWeight: "800", letterSpacing: 0.5 },
-  hero: { backgroundColor: "#151515", borderRadius: 20, padding: 19, borderWidth: 1, borderColor: "#292929", marginBottom: 23 },
-  eyebrow: { color: "#F04444", fontSize: 9, fontWeight: "800", letterSpacing: 1.3, marginBottom: 9 },
-  heading: { color: "#F5F5F5", fontSize: 25, fontWeight: "800", marginBottom: 8 },
-  body: { color: "#B5B5B5", fontSize: 12, lineHeight: 19 },
-  stats: { flexDirection: "row", justifyContent: "space-between", borderTopWidth: 1, borderTopColor: "#292929", marginTop: 18, paddingTop: 14 },
-  statValue: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
-  statLabel: { color: "#858585", fontSize: 8, fontWeight: "700", marginTop: 4, letterSpacing: 0.6 },
-  sectionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
-  section: { color: "#999999", fontSize: 9, fontWeight: "800", letterSpacing: 1.2 },
-  smallButton: { backgroundColor: "#351313", borderRadius: 9, paddingHorizontal: 12, paddingVertical: 8 },
-  smallButtonText: { color: "#FF4B4B", fontSize: 11, fontWeight: "700" },
-  fileSearch: { minHeight: 40, backgroundColor: "#151515", borderWidth: 1, borderColor: "#292929", borderRadius: 10, paddingHorizontal: 11, color: "#E6E6E6", fontSize: 11, marginBottom: 8 },
-  createRow: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 8 },
-  renameRow: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 10 },
-  pathInput: { flex: 1, minHeight: 38, backgroundColor: "#101010", borderWidth: 1, borderColor: "#292929", borderRadius: 8, paddingHorizontal: 9, color: "#E6E6E6", fontSize: 10 },
-  fileList: { backgroundColor: "#151515", borderWidth: 1, borderColor: "#292929", borderRadius: 14, padding: 6, marginBottom: 15 },
-  fileRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 11, paddingVertical: 12, borderRadius: 9 },
-  fileSelected: { backgroundColor: "#301313" },
-  fileIcon: { color: "#FF5555", fontSize: 16, width: 25 },
-  fileName: { color: "#BDBDBD", fontSize: 12, flex: 1 },
-  fileNameSelected: { color: "#D71920", fontWeight: "700" },
-  fileArrow: { color: "#888888", fontSize: 20 },
-  editor: { backgroundColor: "#151515", borderWidth: 1, borderColor: "#292929", borderRadius: 15, padding: 13, marginBottom: 15 },
-  editorHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
-  editorTitle: { color: "#F2F2F2", fontSize: 12, fontWeight: "800" },
-  editorSub: { color: "#888888", fontSize: 8, letterSpacing: 0.5, marginTop: 3 },
-  editorDirty: { color: "#FF7777", fontWeight: "800" },
-  actions: { flexDirection: "row", gap: 7 },
-  deleteButton: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: "#351313" },
-  deleteText: { color: "#FF6666", fontSize: 10, fontWeight: "700" },
-  saveButton: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 8, backgroundColor: "#D71920" },
-  saveText: { color: "#151515", fontSize: 10, fontWeight: "700" },
-  codeInput: { minHeight: 180, backgroundColor: "#101010", borderRadius: 10, padding: 12, color: "#E6E6E6", fontSize: 12, lineHeight: 19, fontFamily: "monospace" },
-  notice: { color: "#999999", fontSize: 9, marginTop: 9 },
-  featureCard: { backgroundColor: "#151515", borderWidth: 1, borderColor: "#292929", borderRadius: 15, padding: 15, marginTop: 4, marginBottom: 15 },
-  emptyText: { color: "#888888", fontSize: 11, marginTop: 12 },
-  messageBubble: { backgroundColor: "#241010", borderRadius: 10, padding: 11, marginTop: 10 },
-  messageRole: { color: "#E25A5A", fontSize: 8, fontWeight: "800", marginBottom: 5 },
-  messageText: { color: "#E6E6E6", fontSize: 12, lineHeight: 18 },
-  chatInput: { minHeight: 65, backgroundColor: "#101010", borderRadius: 10, padding: 11, color: "#E6E6E6", fontSize: 12, marginTop: 12, marginBottom: 10 },
-  memoryRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, borderBottomWidth: 1, borderBottomColor: "#292929", paddingVertical: 11 },
-  memoryText: { color: "#D0D0D0", fontSize: 11, flex: 1 },
-  clearMemory: { alignSelf: "flex-start", paddingTop: 12 },
-  nextCard: { backgroundColor: "#151515", borderWidth: 1, borderColor: "#292929", borderRadius: 15, padding: 15, marginTop: 4 },
-  cardTitle: { color: "#263A55", fontSize: 13, fontWeight: "700", marginTop: 9 },
-  cardDetail: { color: "#7C899B", fontSize: 11, lineHeight: 17, marginTop: 6 },
-  footer: { color: "#888888", fontSize: 8, letterSpacing: 1, textAlign: "center", marginTop: 22 }
+const s=StyleSheet.create({
+ safe:{flex:1,backgroundColor:BG},page:{padding:22,paddingTop:16,paddingBottom:36},top:{flexDirection:"row",alignItems:"center",gap:12,marginBottom:42},brandMark:{width:42,height:42,borderRadius:14,backgroundColor:RED,alignItems:"center",justifyContent:"center"},brandMarkText:{color:"white",fontWeight:"900",fontSize:23},brand:{color:"#FFF",fontSize:14,fontWeight:"900",letterSpacing:2},muted:{color:"#92949B",fontSize:11,marginTop:4},circle:{width:42,height:42,borderRadius:22,backgroundColor:"#202226",alignItems:"center",justifyContent:"center"},circleText:{color:"#FFF",fontSize:25},hello:{color:"#B8BBC2",fontSize:13},headline:{color:"#FFF",fontSize:25,fontWeight:"700",marginTop:5,marginBottom:23},tiles:{flexDirection:"row",flexWrap:"wrap",gap:10},tile:{width:"48%",minHeight:155,backgroundColor:PANEL,borderWidth:1,borderColor:"#27292E",borderRadius:18,padding:14,position:"relative"},tileWide:{width:"100%",minHeight:132},tileIcon:{color:"#FF5365",fontSize:22,marginBottom:16},tileTitle:{color:"#F8F8FA",fontSize:14,fontWeight:"700"},tileHint:{color:"#858891",fontSize:10,marginTop:6},arrow:{position:"absolute",right:15,bottom:14,color:RED,fontSize:21},redDot:{position:"absolute",right:14,bottom:14,width:9,height:9,borderRadius:5,backgroundColor:RED},sectionRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",marginTop:32,marginBottom:11},section:{color:"#92949B",fontSize:10,fontWeight:"800",letterSpacing:1.4},seeAll:{color:"#F45A68",fontSize:11},recent:{flexDirection:"row",alignItems:"center",gap:11,backgroundColor:"#15171A",borderRadius:12,padding:12,marginBottom:8},recentIcon:{color:"#AEB1B8",fontSize:17},recentText:{color:"#D4D5D9",fontSize:11,flex:1},chevron:{color:"#7C7F87",fontSize:20},footer:{color:"#686B73",fontSize:9,letterSpacing:1,textAlign:"center",marginTop:32},voicePage:{flex:1,padding:22,justifyContent:"space-between"},voiceTop:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},voiceTitle:{color:"#F5F5F6",fontSize:13,fontWeight:"600"},listeningText:{color:"#D1D2D6",textAlign:"center",fontSize:13,marginTop:24},orbOuter:{alignSelf:"center",width:220,height:220,borderRadius:110,borderWidth:3,borderColor:"#8B0718",backgroundColor:"#19070B",alignItems:"center",justifyContent:"center",shadowColor:RED,shadowOpacity:0.8,shadowRadius:35,elevation:20},orbMid:{width:170,height:170,borderRadius:85,borderWidth:4,borderColor:RED,alignItems:"center",justifyContent:"center",transform:[{rotate:"-25deg"}]},orbCore:{width:112,height:112,borderRadius:56,backgroundColor:"#2A0710",borderWidth:2,borderColor:"#FF4056"},voiceTranscript:{color:"#F2F2F3",fontSize:18,fontWeight:"600",lineHeight:27,textAlign:"center",paddingHorizontal:10,minHeight:85},voiceControls:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingHorizontal:18,marginBottom:12},voiceSide:{width:48,height:48,borderRadius:24,backgroundColor:"#202226",alignItems:"center",justifyContent:"center"},controlGlyph:{color:"#E6E7EA",fontSize:22},mic:{width:68,height:68,borderRadius:34,alignItems:"center",justifyContent:"center"},micGlyph:{fontSize:24,color:"#FFF"},sendVoice:{alignSelf:"center",backgroundColor:RED,paddingHorizontal:24,paddingVertical:13,borderRadius:24},sendVoiceText:{color:"#FFF",fontWeight:"700",fontSize:12},chatPage:{flex:1,paddingHorizontal:16,paddingTop:12,paddingBottom:8},chatTop:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},chatList:{flexGrow:1,paddingVertical:18},emptyChat:{flex:1,alignItems:"center",justifyContent:"center",minHeight:300},emptyTitle:{color:"#F5F5F6",fontSize:21,fontWeight:"700",marginBottom:8},bubble:{padding:14,borderRadius:15,marginBottom:12,maxWidth:"88%"},userBubble:{alignSelf:"flex-end",backgroundColor:"#35141A"},aiBubble:{alignSelf:"flex-start",backgroundColor:PANEL},bubbleRole:{color:"#FF6878",fontSize:9,fontWeight:"800",marginBottom:7},bubbleText:{color:"#F1F1F3",fontSize:14,lineHeight:21},composer:{flexDirection:"row",alignItems:"center",gap:7,backgroundColor:"#17191D",borderRadius:24,paddingHorizontal:9,paddingVertical:7,borderWidth:1,borderColor:"#2C2E33"},attach:{width:34,height:38,alignItems:"center",justifyContent:"center"},attachText:{color:"#D8D9DC",fontSize:19},input:{flex:1,color:"#FFF",fontSize:13,maxHeight:110,paddingVertical:7},sendButton:{width:35,height:35,borderRadius:18,backgroundColor:RED,alignItems:"center",justifyContent:"center"},sendButtonText:{color:"#FFF",fontSize:20,fontWeight:"800"},speakReply:{alignSelf:"center",padding:10},speakReplyText:{color:"#A5A7AD",fontSize:10}
 });
