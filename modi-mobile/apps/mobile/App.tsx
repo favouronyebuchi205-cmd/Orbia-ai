@@ -33,6 +33,9 @@ export default function App() {
   const [renamePath, setRenamePath] = useState("");
   const [agentMode, setAgentMode] = useState("general");
   const [screenContext, setScreenContext] = useState("");
+  const [activeTab, setActiveTab] = useState<"assistant" | "studio" | "controls" | "settings">("assistant");
+  const [responseStyle, setResponseStyle] = useState("Balanced");
+  const [answerLength, setAnswerLength] = useState("Standard");
   const handleModeChange = useCallback((mode: string) => setAgentMode(mode), []);
   const applyDevelopmentProposal = useCallback((path: string, content: string) => {
     const updated = workspace.write(path, content);
@@ -263,6 +266,14 @@ export default function App() {
           <View style={styles.localBadge}><Text style={styles.localText}>LOCAL-FIRST</Text></View>
         </View>
 
+        <View style={styles.tabBar}>
+          {([["assistant", "Chat"], ["studio", "Studio"], ["controls", "Tools"], ["settings", "Settings"]] as const).map(([key, label]) => (
+            <TouchableOpacity key={key} onPress={() => setActiveTab(key)} style={[styles.tabButton, activeTab === key && styles.tabButtonActive]}>
+              <Text style={[styles.tabLabel, activeTab === key && styles.tabLabelActive]}>{label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
         <View style={styles.hero}>
           <Text style={styles.eyebrow}>ORBIA AI WORKSPACE</Text>
           <Text style={styles.heading}>Build something useful.</Text>
@@ -274,6 +285,7 @@ export default function App() {
           </View>
         </View>
 
+        {activeTab === "studio" ? <>
         <View style={styles.createRow}>
           <TextInput value={newFilePath} onChangeText={setNewFilePath} placeholder="New path, e.g. pages/home.html" style={styles.pathInput} autoCapitalize="none" />
           <TouchableOpacity style={styles.smallButton} onPress={createFile}><Text style={styles.smallButtonText}>+ Create</Text></TouchableOpacity>
@@ -321,8 +333,19 @@ export default function App() {
           {memories.length > 0 ? <TouchableOpacity onPress={() => setMemories([])} style={styles.clearMemory}><Text style={styles.deleteText}>Clear all local memory</Text></TouchableOpacity> : null}
         </View>
 
-        <OfflineAISection messages={messages} setMessages={setMessages} memories={memories} agentMode={agentMode} workspaceFiles={files} screenContext={screenContext} />
-        <AssistantControlCenter files={files} onApplyProposal={applyDevelopmentProposal} onModeChange={handleModeChange} onScreenText={setScreenContext} />
+        </> : null}
+        {activeTab === "assistant" ? <OfflineAISection messages={messages} setMessages={setMessages} memories={memories} agentMode={agentMode} workspaceFiles={files} screenContext={screenContext} /> : null}
+        {activeTab === "controls" ? <AssistantControlCenter files={files} onApplyProposal={applyDevelopmentProposal} onModeChange={handleModeChange} onScreenText={setScreenContext} /> : null}
+        {activeTab === "settings" ? <View style={styles.featureCard}>
+          <Text style={styles.section}>PERSONALIZE ORBIA</Text>
+          <Text style={styles.settingsTitle}>Your response style</Text>
+          <Text style={styles.cardDetail}>Choose how Orbia should shape its replies. These controls are local UI preferences in this build.</Text>
+          <View style={styles.settingsOptions}>{["Concise", "Balanced", "Detailed"].map(value => <TouchableOpacity key={value} onPress={() => setResponseStyle(value)} style={[styles.settingChip, responseStyle === value && styles.settingChipActive]}><Text style={[styles.settingChipText, responseStyle === value && styles.settingChipTextActive]}>{value}</Text></TouchableOpacity>)}</View>
+          <Text style={styles.settingsTitle}>Default answer length</Text>
+          <View style={styles.settingsOptions}>{["Short", "Standard", "Long"].map(value => <TouchableOpacity key={value} onPress={() => setAnswerLength(value)} style={[styles.settingChip, answerLength === value && styles.settingChipActive]}><Text style={[styles.settingChipText, answerLength === value && styles.settingChipTextActive]}>{value}</Text></TouchableOpacity>)}</View>
+          <View style={styles.settingsInfo}><Text style={styles.settingsInfoTitle}>Privacy and storage</Text><Text style={styles.cardDetail}>Workspace, chat history and local memory are stored on this device. Provider credentials belong in Supabase Edge Function secrets, never in the mobile app.</Text></View>
+          <Text style={styles.notice}>Response style: {responseStyle} · Answer length: {answerLength}</Text>
+        </View> : null}
         <Text style={styles.footer}>ORBIA AI · YOUR SMART AI ASSISTANT</Text>
       </ScrollView>
     </SafeAreaView>
@@ -332,6 +355,19 @@ export default function App() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: "#090909" },
   content: { padding: 18, paddingTop: 24, paddingBottom: 40 },
+  tabBar: { flexDirection: "row", gap: 6, backgroundColor: "#141414", padding: 5, borderRadius: 13, borderWidth: 1, borderColor: "#292929", marginBottom: 16 },
+  tabButton: { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 9 },
+  tabButtonActive: { backgroundColor: "#351313" },
+  tabLabel: { color: "#999999", fontSize: 11, fontWeight: "700" },
+  tabLabelActive: { color: "#FF6666" },
+  settingsTitle: { color: "#F1F1F1", fontSize: 13, fontWeight: "700", marginTop: 17, marginBottom: 8 },
+  settingsOptions: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  settingChip: { borderRadius: 9, borderWidth: 1, borderColor: "#333333", paddingHorizontal: 12, paddingVertical: 9, backgroundColor: "#101010" },
+  settingChipActive: { borderColor: "#D71920", backgroundColor: "#351313" },
+  settingChipText: { color: "#AAAAAA", fontSize: 11, fontWeight: "600" },
+  settingChipTextActive: { color: "#FF6666" },
+  settingsInfo: { backgroundColor: "#101010", padding: 12, borderRadius: 10, marginTop: 18 },
+  settingsInfoTitle: { color: "#EAEAEA", fontSize: 12, fontWeight: "700" },
   header: { flexDirection: "row", alignItems: "center", gap: 11, marginBottom: 22 },
   mark: { width: 42, height: 42, borderRadius: 13, backgroundColor: "#F5F5F5", alignItems: "center", justifyContent: "center" },
   markText: { color: "#151515", fontSize: 23, fontWeight: "800" },
