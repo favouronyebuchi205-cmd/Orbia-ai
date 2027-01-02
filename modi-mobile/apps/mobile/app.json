@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "Orbia AI",
+    "slug": "orbia-ai",
+    "scheme": "orbia",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "android": {
+      "package": "ai.orbia.assistant"
+    },
+    "ios": {
+      "bundleIdentifier": "ai.orbia.assistant"
+    },
+    "plugins": [
+      [
+        "llama.rn",
+        {
+          "enableOpenCL": false,
+          "forceCxx20": true
+        }
+      ],
+      "./modules/sabi-screen-capture/app.plugin.js",
+      "./modules/sabi-ios-capture/app.plugin.js",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow Orbia AI to use the microphone for voice conversations.",
+          "speechRecognitionPermission": "Allow Orbia AI to transcribe your voice on this device."
+        }
+      ],
+      "./modules/sabi-android-voice/app.plugin.js"
+    ]
+  }
+}
