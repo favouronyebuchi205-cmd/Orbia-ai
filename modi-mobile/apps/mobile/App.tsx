@@ -9,7 +9,7 @@ import "./src/ai/backgroundVoiceTask";
 import AssistantControlCenter from "./src/control/AssistantControlCenter";
 import FileExplorerPanel from "./src/control/FileExplorerPanel";
 
-const STORAGE_KEY = "devspace.workspace.v1";
+const STORAGE_KEY = "orbia.workspace.v1";
 const CHAT_KEY = "orbia.chat-history.v1";
 const MEMORY_KEY = "orbia.local-memory.v1";
 
